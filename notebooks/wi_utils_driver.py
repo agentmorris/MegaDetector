@@ -11,16 +11,24 @@ Utility cells to work with the wi_taxonomy_utils module.
 #%% Imports and constants
 
 import os
+import json
 
-# Should we use the geofence from the released model package (True), or the source (False)?
-use_model_geofence = False
+# Should we use the geofence from the released package (True), or the source (False)?
+use_model_geofence = True
 
-model_base = os.path.expanduser('~/models/speciesnet')
+# model_base = os.path.expanduser('~/models/speciesnet/crop')
+model_base = 'g:/temp/rc_20261122/speciesnet_4.1.0_rc_20261202'
 speciesnet_code_base = r'c:/git/cameratrapai'
 
+classifier_labels_file = None
+
 if use_model_geofence:
-    geofencing_file = os.path.join(model_base,'crop/geofence_release.20260609.json')
-    taxonomy_file = os.path.join(model_base,'crop/taxonomy_release.20260609.txt')
+    model_info_file = os.path.join(model_base,'info.json')
+    with open(model_info_file,'r') as f:
+        model_info = json.load(f)
+    geofencing_file = os.path.join(model_base,model_info['geofence'])
+    taxonomy_file = os.path.join(model_base,model_info['taxonomy'])
+    classifier_labels_file = os.path.join(model_base,model_info['classifier_labels'])
 else:
     geofencing_file = os.path.join(speciesnet_code_base,'data/model_package/geofence_release.json')
     taxonomy_file = os.path.join(speciesnet_code_base,'data/model_package/taxonomy_release.txt')
@@ -32,8 +40,9 @@ else:
 # wget "https://raw.githubusercontent.com/lukes/ISO-3166-Countries-with-Regional-Codes/refs/heads/master/all/all.csv" -O ~/models/speciesnet/country-codes.csv
 country_code_file = os.path.join(model_base,'country-codes.csv')
 
-for fn in [geofencing_file,country_code_file,taxonomy_file]:
-    assert os.path.isfile(fn), 'Could not find file {}'.format(fn)
+for fn in [geofencing_file,country_code_file,taxonomy_file,classifier_labels_file]:
+    if fn is not None:
+        assert os.path.isfile(fn), 'Could not find file {}'.format(fn)
 
 us_state_codes = [
     'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',

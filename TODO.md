@@ -379,17 +379,6 @@ E3
 !feature
 
 
-## Add a batch_size argument to run_tiled_inference
-
-run_tiled_inference lacks the batch_size argument that run_detector_batch has; add it.  Also add to the corresponding spot in manage_local_batch once this is supported by run_tiled_inference.
-
-P1
-
-E0
-
-!feature
-
-
 ## Clean up batch size and image size parameter handling
 
 Because batch size and image size could be modified between inference calls for YOLO models, these were historically passed as inference-time arguments.  For RF-DETR models, they need to be fixed at load time, which required passing them through via the detector_options argument.  This is fine, but it led to some code redundancy across process_video, run_detector, and run_detector_batch.  I'd like to clean this redundancy up.
