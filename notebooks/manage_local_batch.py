@@ -459,8 +459,7 @@ if custom_taxa_list is not None:
     restrict_to_taxa_list(taxa_list=custom_taxa_list,
                           speciesnet_taxonomy_file=taxonomy_file,
                           input_file=None,
-                          output_file=None,
-                          use_original_common_names_if_available=True)
+                          output_file=None)
 
 
 #%% Enumerate files
@@ -1656,8 +1655,7 @@ if (custom_taxa_list is not None) and (custom_taxa_stage == 'before_smoothing'):
                           speciesnet_taxonomy_file=taxonomy_file,
                           input_file=ensemble_output_file_image_level_md_format,
                           output_file=custom_taxa_output_file,
-                          allow_walk_down=custom_taxa_allow_walk_down,
-                          use_original_common_names_if_available=True)
+                          allow_walk_down=custom_taxa_allow_walk_down)
 
 else:
 
@@ -1938,8 +1936,7 @@ if (custom_taxa_list is not None) and (custom_taxa_stage == 'after_smoothing'):
                           speciesnet_taxonomy_file=taxonomy_file,
                           input_file=sequence_smoothed_classification_file,
                           output_file=custom_taxa_output_file,
-                          allow_walk_down=custom_taxa_allow_walk_down,
-                          use_original_common_names_if_available=True)
+                          allow_walk_down=custom_taxa_allow_walk_down)
 
 
 #%% Preview (post-custom_taxa-smoothing)

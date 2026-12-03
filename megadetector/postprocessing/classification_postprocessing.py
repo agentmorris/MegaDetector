@@ -1211,7 +1211,6 @@ def restrict_to_taxa_list(taxa_list,
                           add_post_filtering_description=True,
                           allow_redundant_latin_names=True,
                           protected_common_names=None,
-                          use_original_common_names_if_available=True,
                           verbose=True,
                           classification_threshold=None,
                           combine_redundant_categories=True):
@@ -1220,8 +1219,10 @@ def restrict_to_taxa_list(taxa_list,
     a geofence applied, apply a custom taxa list.
 
     Args:
-        taxa_list (str): .csv file with at least the columns "latin" and "common".
-            Will be read as UTF-8 (ASCII is fine).
+        taxa_list (str): .csv file with at least the columns "input_latin" (a SpeciesNet
+            Latin name at any taxonomic level) and "output_name" (the label to which that
+            taxon should be mapped).  Other columns are ignored.  Will be read as UTF-8
+            (ASCII is fine).
         speciesnet_taxonomy_file (str): taxonomy filename, in the same format used for
             model release (with 7-token taxonomy entries).
         input_file (str): .json file to read, in MD format.  This can be None, in which
@@ -1245,9 +1246,6 @@ def restrict_to_taxa_list(taxa_list,
         protected_common_names (list, optional): these categories should be
             unmodified, even if they aren't used, or have the same taxonomic
             description as other categories
-        use_original_common_names_if_available (bool, optional): if an "original_common"
-            column is present in [taxa_list], use those common names instead of the ones
-            in the taxonomy file
         verbose (bool, optional): enable additional debug output
         classification_threshold (float, optional): only relevant for the pre/post filtering
             descriptions
@@ -1266,37 +1264,46 @@ def restrict_to_taxa_list(taxa_list,
     string_cols = taxa_list_df.select_dtypes(include=['object']).columns
     taxa_list_df[string_cols] = taxa_list_df[string_cols].apply(lambda col: col.str.strip())
 
-    required_columns = ('latin','common')
+    required_columns = ('input_latin','output_name')
+
+    # Support legacy column names ("latin" and "original_common")
+    if (not all(s in taxa_list_df.columns for s in required_columns)) and \
+       ('latin' in taxa_list_df.columns) and ('original_common' in taxa_list_df.columns):
+        print('Taxonomy list file {} uses legacy column names, treating "latin" as "input_latin" '
+              'and "original_common" as "output_name"'.format(taxa_list))
+        taxa_list_df = taxa_list_df.rename(
+            columns={'latin':'input_latin','original_common':'output_name'})
+
     for s in required_columns:
         assert s in taxa_list_df.columns, \
             'Required column {} missing from taxonomy list file {}'.format(
                 s,taxa_list)
 
-    # Convert the "latin" and "common" columns in taxa_list_df to lowercase
-    taxa_list_df['latin'] = taxa_list_df['latin'].str.lower()
-    taxa_list_df['common'] = taxa_list_df['common'].str.lower()
+    # Convert the "input_latin" and "output_name" columns in taxa_list_df to lowercase
+    taxa_list_df['input_latin'] = taxa_list_df['input_latin'].str.lower()
+    taxa_list_df['output_name'] = taxa_list_df['output_name'].str.lower()
 
-    # Remove rows from taxa_list_df where the "latin" column is nan,
+    # Remove rows from taxa_list_df where the "input_latin" column is empty,
     # printing a warning for each row (with a string representation of the whole row)
     for i_row,row in taxa_list_df.iterrows():
-        if len(row['latin']) == 0:
+        if len(row['input_latin']) == 0:
             if verbose:
-                print('Warning: Skipping row with empty "latin" column in {}:\n{}\n'.format(
+                print('Warning: Skipping row with empty "input_latin" column in {}:\n{}\n'.format(
                     taxa_list,str(row.to_dict())))
             taxa_list_df.drop(index=i_row, inplace=True)
 
-    # Create a dictionary mapping source Latin names to target common names
-    target_latin_to_common = {}
+    # Create a dictionary mapping source Latin names to output names
+    target_latin_to_output_name = {}
 
     for i_row,row in taxa_list_df.iterrows():
 
-        latin = row['latin']
-        common = row['common']
+        latin = row['input_latin']
+        output_name = row['output_name']
 
-        if use_original_common_names_if_available and \
-            ('original_common' in row) and \
-            (not is_empty(row['original_common'])):
-                common = row['original_common'].strip().lower()
+        if is_empty(output_name):
+            raise ValueError(
+                'Empty "output_name" for input_latin {} in taxonomy list file {}'.format(
+                    latin,taxa_list))
 
         # Valid latin names have either one token (e.g. "canidae"),
         # two tokens (e.g. "bos taurus"), or three tokens (e.g. "canis lupus familiaris")
@@ -1304,19 +1311,19 @@ def restrict_to_taxa_list(taxa_list,
             'Illegal binomial name {} in taxaonomy list {}'.format(
                 latin,taxa_list)
 
-        if latin in target_latin_to_common:
+        if latin in target_latin_to_output_name:
             error_string = \
                 'scientific name {} appears multiple times in the taxonomy list'.format(
                 latin)
             if allow_redundant_latin_names:
                 if verbose:
                     print('Warning: {}, keeping the first entry ({})'.format(
-                        error_string,target_latin_to_common[latin]))
+                        error_string,target_latin_to_output_name[latin]))
                 continue
             else:
                 raise ValueError(error_string)
 
-        target_latin_to_common[latin] = common
+        target_latin_to_output_name[latin] = output_name
 
     # ...for each row in the custom taxonomy list
 
@@ -1459,30 +1466,30 @@ def restrict_to_taxa_list(taxa_list,
     del new_taxon_string_to_missing_tokens
 
 
-    ##%% Store custom common name mappings based on the taxonomy list
+    ##%% Store custom output name mappings based on the taxonomy list
 
-    speciesnet_latin_name_to_output_common_name = {}
+    speciesnet_latin_name_to_output_name = {}
 
     # latin_name = next(iter(speciesnet_latin_name_to_taxon_string.keys()))
     for latin_name in speciesnet_latin_name_to_taxon_string.keys():
 
-        if latin_name in target_latin_to_common:
-            speciesnet_latin_name_to_output_common_name[latin_name] = \
-                target_latin_to_common[latin_name]
+        if latin_name in target_latin_to_output_name:
+            speciesnet_latin_name_to_output_name[latin_name] = \
+                target_latin_to_output_name[latin_name]
 
 
     ##%% Make sure all taxa on the allow-list are in the taxonomy
 
     n_failed_mappings = 0
 
-    for target_taxon_latin_name in target_latin_to_common.keys():
+    for target_taxon_latin_name in target_latin_to_output_name.keys():
         if target_taxon_latin_name not in speciesnet_latin_name_to_taxon_string:
-            common_name = target_latin_to_common[target_taxon_latin_name]
+            output_name = target_latin_to_output_name[target_taxon_latin_name]
             s = '{} ({}) not in speciesnet taxonomy'.format(
-                target_taxon_latin_name,common_name)
-            if common_name in speciesnet_common_name_to_taxon_string:
-                s += ' (common name maps to {})'.format(
-                    speciesnet_common_name_to_taxon_string[common_name])
+                target_taxon_latin_name,output_name)
+            if output_name in speciesnet_common_name_to_taxon_string:
+                s += ' (output name matches common name {})'.format(
+                    speciesnet_common_name_to_taxon_string[output_name])
             print(s)
             n_failed_mappings += 1
 
@@ -1496,8 +1503,8 @@ def restrict_to_taxa_list(taxa_list,
     # lowest-level allowable taxon on this path
     allowed_parent_taxon_to_child_taxa = defaultdict(set)
 
-    # latin_name = next(iter(target_latin_to_common.keys()))
-    for latin_name in target_latin_to_common:
+    # latin_name = next(iter(target_latin_to_output_name.keys()))
+    for latin_name in target_latin_to_output_name:
 
         taxon_string = speciesnet_latin_name_to_taxon_string[latin_name]
         tokens = taxon_string.split(';')
@@ -1759,8 +1766,8 @@ def restrict_to_taxa_list(taxa_list,
 
             speciesnet_latin_name = speciesnet_taxon_string_to_latin_name[output_taxon_string]
 
-            if speciesnet_latin_name in speciesnet_latin_name_to_output_common_name:
-                custom_common_name = speciesnet_latin_name_to_output_common_name[speciesnet_latin_name]
+            if speciesnet_latin_name in speciesnet_latin_name_to_output_name:
+                custom_common_name = speciesnet_latin_name_to_output_name[speciesnet_latin_name]
                 if custom_common_name != output_common_name:
                     if verbose:
                         substitution_name = custom_common_name + ' --> ' + output_common_name
