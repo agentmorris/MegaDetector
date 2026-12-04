@@ -379,17 +379,6 @@ E3
 !feature
 
 
-## Add a batch_size argument to run_tiled_inference
-
-run_tiled_inference lacks the batch_size argument that run_detector_batch has; add it.  Also add to the corresponding spot in manage_local_batch once this is supported by run_tiled_inference.
-
-P1
-
-E0
-
-!feature
-
-
 ## Clean up batch size and image size parameter handling
 
 Because batch size and image size could be modified between inference calls for YOLO models, these were historically passed as inference-time arguments.  For RF-DETR models, they need to be fixed at load time, which required passing them through via the detector_options argument.  This is fine, but it led to some code redundancy across process_video, run_detector, and run_detector_batch.  I'd like to clean this redundancy up.
@@ -924,19 +913,6 @@ P2
 E0
 
 !docs
-
-
-## Improved exception handling in multiprocessing scenarios
-
-In some very esoteric scenarios, when multiprocessing is enabled, inference modules can hang.  This never happens in normal operation, it's quirky stuff like piping stdin in odd ways, calling things from certain IPython environments, etc.  And even in those scenarios, it still required unexpected stuff to happen.
-
-An agent-authored note for the next agent to look at regarding this issue is available [here](https://github.com/agentmorris/MegaDetector/blob/main/agent-notes/improved_exception_handling.md).
-
-P3
-
-E1
-
-!bug
 
 
 ## Avoid carrying original images around when they aren't necessary

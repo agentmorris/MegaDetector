@@ -42,6 +42,8 @@ import os
 import sys
 import time
 import copy
+import queue
+import traceback
 import shutil
 import random
 import warnings
@@ -94,6 +96,16 @@ max_queue_size = 32
 
 # How often should we print progress when using the image queue?
 n_queue_print = 1000
+
+# When we're waiting on a queue that is fed by loader workers, how often (in seconds) should
+# we check for workers that have stopped unexpectedly (e.g. because they crashed)?  This only
+# applies while the queue is empty; it doesn't limit how long it takes to process an image or a
+# batch.
+worker_liveness_check_interval = 20
+
+# After we find a worker that has stopped unexpectedly, how long (in seconds) should we wait for
+# items that the worker might have put on a queue just before it stopped, before we give up?
+worker_failure_grace_period = 5
 
 # Only used if --include_exif_tags or --include_image_timestamp are supplied
 exif_options_base = read_exif.ReadExifOptions()
@@ -227,6 +239,143 @@ def _preprocess_image(preprocessor, image, image_id, image_size=None, verbose=Fa
 # ...def _preprocess_image(...)
 
 
+def _run_loader_worker(worker_func, failure_queue, worker_name, worker_args):
+    """
+    Runs a loader worker function (e.g. _producer_func()), and if it fails with an exception,
+    puts a failure marker (see _is_worker_failure_marker()) on [failure_queue], so whoever is
+    reading that queue can report the failure, rather than waiting forever for a worker that
+    will never finish.  This is the target function for all of our loader worker threads and
+    processes.
+
+    Args:
+        worker_func (function): the worker function to run
+        failure_queue (Queue): the queue to put the failure marker on, typically the
+            queue that [worker_func] puts its results on
+        worker_name (str): a name for this worker (e.g. "Loader worker 2"), included in the
+            failure marker
+        worker_args (tuple): arguments to pass to [worker_func]
+    """
+
+    try:
+        worker_func(*worker_args)
+    except Exception:
+        # Exception objects aren't always picklable, so we send the traceback as a string
+        tb = traceback.format_exc()
+        print('{} failed:\n{}'.format(worker_name,tb))
+        sys.stdout.flush()
+        failure_queue.put({'worker_failure': tb, 'worker_name': worker_name})
+
+# ...def _run_loader_worker(...)
+
+
+def _is_worker_failure_marker(item):
+    """
+    Determines whether an item that we pulled from a queue is a failure marker sent by
+    _run_loader_worker().  The normal items on our queues are lists or tuples, and None means
+    "this worker finished", so a dict with the key "worker_failure" is unambiguous.
+
+    Args:
+        item (object): an item pulled from a queue
+
+    Returns:
+        bool: whether [item] is a failure marker
+    """
+
+    return isinstance(item,dict) and ('worker_failure' in item)
+
+
+def _worker_failure_marker_to_string(item):
+    """
+    Formats a failure marker sent by _run_loader_worker() for use in an exception message.
+
+    Args:
+        item (dict): a failure marker
+
+    Returns:
+        str: a description of the failure, including the worker's traceback
+    """
+
+    return '{} failed:\n{}'.format(item['worker_name'],item['worker_failure'])
+
+
+def _describe_worker(worker, worker_name):
+    """
+    Describes a worker thread or process, including its exit code if it's a process that has
+    exited, for use in error messages.
+
+    Args:
+        worker (Thread or Process): the worker to describe
+        worker_name (str): a name for this worker (e.g. "Loader worker 2")
+
+    Returns:
+        str: a description of [worker]
+    """
+
+    if not isinstance(worker,Process):
+        return '{} (thread)'.format(worker_name)
+
+    s = '{} (process'.format(worker_name)
+    exit_code = worker.exitcode
+
+    if exit_code is not None:
+
+        s += ', exit code {}'.format(exit_code)
+
+        # E.g. 0xC0000005 for an access violation on Windows
+        if exit_code > 255:
+            s += ' (0x{:X})'.format(exit_code)
+
+        # On Linux/macOS, a negative exit code means the process was killed by a signal
+        elif exit_code < 0:
+            s += ', killed by signal {}'.format(-exit_code)
+
+    s += ')'
+
+    return s
+
+
+def _get_with_liveness_check(q, find_worker_failure):
+    """
+    Gets an item from [q], waiting for as long as necessary, as long as the workers that feed
+    [q] are working normally.  While [q] is empty, calls [find_worker_failure] every
+    [worker_liveness_check_interval] seconds; if it reports a failure, waits a little
+    longer (worker_failure_grace_period) for any items still in transit, then raises an
+    exception.
+
+    Args:
+        q (Queue): the queue to read from
+        find_worker_failure (function): a function that takes no arguments, and returns a
+            string describing the problem if a worker feeding [q] has stopped unexpectedly,
+            otherwise None
+
+    Returns:
+        object: the next item on [q]
+    """
+
+    while True:
+
+        try:
+            return q.get(timeout=worker_liveness_check_interval)
+        except queue.Empty:
+            pass
+
+        failure = find_worker_failure()
+        if failure is None:
+            continue
+
+        # A worker that put an item on the queue right before it stopped (e.g. a worker
+        # that finished normally) may not have had that item delivered yet.  If anything
+        # arrives, we'll check again the next time the queue is empty.
+        try:
+            return q.get(timeout=worker_failure_grace_period)
+        except queue.Empty:
+            raise RuntimeError(failure)
+
+    # ...while True
+
+# ...def _get_with_liveness_check(...)
+
+
 def _producer_func(q,
                    image_files,
                    producer_id=-1,
@@ -313,11 +462,13 @@ def _consumer_func(q,
                    checkpoint_path=None,
                    checkpoint_frequency=-1,
                    previous_results=None,
-                   result_callback=None
+                   result_callback=None,
+                   producers=None
                    ):
     """
     Consumer function: pulls images from a blocking queue and processes them.
-    Returns when "None" has been read from each loader's queue.
+    Returns when "None" has been read from each loader's queue.  Raises an exception if a
+    loader worker fails.
 
     Only used within run_detector_batch when using the image queue.  Also used by
     process_video.py when using a video queue.
@@ -347,6 +498,8 @@ def _consumer_func(q,
         result_callback (function, optional): if not None, this function is called with a list
             of new results each time the results are available (i.e., after each image
             or batch)
+        producers (list, optional): the Thread or Process objects for the loader workers,
+            used to detect workers that stop without finishing (e.g. because they crashed).
 
     Returns:
         list: list of dicts in the format returned by process_image(), not including
@@ -389,9 +542,30 @@ def _consumer_func(q,
     if batch_size > 1:
         current_batch_items = []
 
+    def _find_stopped_producer():
+        """
+        Returns a description of the problem if more loader workers have stopped than have
+        sent a "finished" signal (None), i.e. if a worker stopped without finishing,
+        otherwise None.
+        """
+
+        stopped_producers = [_describe_worker(p,'Loader worker {}'.format(i_producer)) \
+                             for i_producer,p in enumerate(producers) if not p.is_alive()]
+        if len(stopped_producers) <= n_queues_finished:
+            return None
+        return '{} loader worker(s) stopped, but only {} finished normally; stopped workers: {}'.format(
+            len(stopped_producers),n_queues_finished,'; '.join(stopped_producers))
+
     while True:
 
-        r = q.get()
+        if producers is None:
+            r = q.get()
+        else:
+            r = _get_with_liveness_check(q,_find_stopped_producer)
+
+        # Did a loader worker fail with an exception?
+        if _is_worker_failure_marker(r):
+            raise RuntimeError(_worker_failure_marker_to_string(r))
 
         # Is this the last image in one of the producer queues?
         if r is None:
@@ -569,7 +743,8 @@ def _consumer_func(q,
 def _stop_producers(producers, queues):
     """
     Stops the loader workers after a failure in the main/consume process (e.g., a model that can't
-    be loaded).  Without this, we would wait forever for workers that are blocked on a full queue.
+    be loaded, or a loader worker that failed).  Without this, we would wait forever for workers
+    that are blocked on a full queue.
 
     Worker processes are terminated.  Worker threads can't be stopped (this is a Python limitation,
     there is nothing special about our threads), but we launched them with daemon=True,
@@ -676,23 +851,20 @@ def _run_detector_with_image_queue(image_files,
 
     chunks = split_list_into_n_chunks(image_files, loader_workers, chunk_strategy='greedy')
     for i_chunk,chunk in enumerate(chunks):
+        producer_args = (q,
+                         chunk,
+                         i_chunk,
+                         preprocessor,
+                         detector_options,
+                         verbose,
+                         image_size,
+                         augment)
+        # _run_loader_worker() reports exceptions in the worker to the consumer
+        worker_args = (_producer_func,q,'Loader worker {}'.format(i_chunk),producer_args)
         if use_threads_for_queue:
-            producer = Thread(target=_producer_func,args=(q,
-                                                          chunk,
-                                                          i_chunk,preprocessor,
-                                                          detector_options,
-                                                          verbose,
-                                                          image_size,
-                                                          augment))
+            producer = Thread(target=_run_loader_worker,args=worker_args)
         else:
-            producer = Process(target=_producer_func,args=(q,
-                                                           chunk,
-                                                           i_chunk,
-                                                           preprocessor,
-                                                           detector_options,
-                                                           verbose,
-                                                           image_size,
-                                                           augment))
+            producer = Process(target=_run_loader_worker,args=worker_args)
         producers.append(producer)
 
     for producer in producers:
@@ -724,11 +896,13 @@ def _run_detector_with_image_queue(image_files,
                                  batch_size,
                                  checkpoint_path,
                                  checkpoint_frequency,
-                                 previous_results)
+                                 previous_results,
+                                 producers=producers)
 
     except BaseException:
 
-        # E.g., the model couldn't be loaded, or a checkpoint couldn't be written
+        # E.g., the model couldn't be loaded, a checkpoint couldn't be written, or a loader
+        # worker failed
         _stop_producers(producers,[q])
         raise
 
@@ -2597,3 +2771,149 @@ def test_checkpoints_when_resuming():
         shutil.rmtree(test_folder,ignore_errors=True)
 
 # ...def test_checkpoints_when_resuming(...)
+
+
+def _test_producer_stops_silently(*args, **kwargs):
+    """
+    Replaces _producer_func() in test_loader_worker_failures(); stops without loading any images
+    and without sending the "finished" signal (None), like a worker that stopped without running
+    any Python cleanup code.
+    """
+
+    return
+
+
+def _test_producer_exits_abruptly(*args, **kwargs):
+    """
+    Replaces _producer_func() in test_loader_worker_failures(); exits the worker process
+    immediately with exit code 3, without running any Python cleanup code (like a worker that
+    crashed in native code).  This is a module-level function so it can be used in a spawned
+    worker process.
+    """
+
+    os._exit(3)
+
+
+def test_loader_worker_failures():
+    """
+    Tests that when a loader worker fails, load_and_run_detector_batch() raises an exception
+    when using the image queue, rather than waiting forever for the worker to finish.  Covers a
+    worker that fails with a Python exception, a worker thread that stops without finishing, and
+    a worker process that exits abruptly.  Uses a fake detector, so this doesn't require a model
+    or a GPU.
+    """
+
+    from PIL import Image
+
+    global load_detector, _load_preprocessor, _producer_func
+    global worker_liveness_check_interval, worker_failure_grace_period
+
+    original_load_detector = load_detector
+    original_load_preprocessor = _load_preprocessor
+    original_producer_func = _producer_func
+    original_worker_liveness_check_interval = worker_liveness_check_interval
+    original_worker_failure_grace_period = worker_failure_grace_period
+
+    def _fake_load_detector(*args, **kwargs):
+        """
+        Replaces load_detector() for this test.
+        """
+
+        return _FakeDetector()
+
+    def _failing_load_preprocessor(*args, **kwargs):
+        """
+        Replaces _load_preprocessor() for this test; raises an exception in the loader workers.
+        """
+
+        raise ValueError('Simulated loader worker failure')
+
+    test_folder = ct_utils.make_test_folder(subfolder='run_detector_batch_worker_failure_tests')
+
+    try:
+
+        load_detector = _fake_load_detector
+
+        # Don't make the test wait 20 seconds to notice a worker that stopped
+        worker_liveness_check_interval = 1
+        worker_failure_grace_period = 1
+
+        ## Create test images
+
+        image_files = []
+        for i_image in range(10):
+            image_file = os.path.join(test_folder,'image_{:02d}.jpg'.format(i_image)).replace('\\','/')
+            Image.new('RGB', (32,32), color='green').save(image_file)
+            image_files.append(image_file)
+
+        # load_and_run_detector_batch() checks that the model file exists, but we're using a
+        # fake detector, so the contents don't matter
+        model_file = os.path.join(test_folder,'fake-model.pt')
+        with open(model_file,'w') as f:
+            f.write('')
+
+        def _run(use_threads_for_queue, preprocess_on_image_queue):
+            """
+            Runs inference with the image queue, and returns the exception it raised, or
+            None if it didn't raise an exception.
+            """
+
+            try:
+                load_and_run_detector_batch(model_file=model_file,
+                                            image_file_names=image_files,
+                                            use_image_queue=True,
+                                            use_threads_for_queue=use_threads_for_queue,
+                                            preprocess_on_image_queue=preprocess_on_image_queue,
+                                            loader_workers=2,
+                                            quiet=True)
+            except RuntimeError as e:
+                return e
+            return None
+
+        ## A worker that fails with an exception
+
+        # Our replacement for _load_preprocessor() only exists in this process, so we can only
+        # test this with threads.
+        print('Testing a loader worker that fails with an exception')
+        _load_preprocessor = _failing_load_preprocessor
+        e = _run(use_threads_for_queue=True, preprocess_on_image_queue=True)
+        _load_preprocessor = original_load_preprocessor
+        assert e is not None, 'A failed loader worker did not cause an exception'
+        assert 'Simulated loader worker failure' in str(e), \
+            'Exception does not include the worker\'s error: {}'.format(str(e))
+
+        ## A worker thread that stops without finishing
+
+        print('Testing a loader worker thread that stops without finishing')
+        _producer_func = _test_producer_stops_silently
+        e = _run(use_threads_for_queue=True, preprocess_on_image_queue=False)
+        _producer_func = original_producer_func
+        assert e is not None, 'A loader worker that stopped did not cause an exception'
+        assert 'stopped' in str(e), 'Unexpected exception: {}'.format(str(e))
+
+        ## A worker process that exits abruptly
+
+        print('Testing a loader worker process that exits abruptly')
+        _producer_func = _test_producer_exits_abruptly
+        e = _run(use_threads_for_queue=False, preprocess_on_image_queue=False)
+        _producer_func = original_producer_func
+        assert e is not None, 'A loader worker that exited did not cause an exception'
+        assert 'exit code 3' in str(e), 'Unexpected exception: {}'.format(str(e))
+
+        ## Make sure everything still works after all of that
+
+        print('Testing normal operation after worker failures')
+        for use_threads_for_queue in [True, False]:
+            assert _run(use_threads_for_queue=use_threads_for_queue,
+                        preprocess_on_image_queue=False) is None
+
+    finally:
+
+        load_detector = original_load_detector
+        _load_preprocessor = original_load_preprocessor
+        _producer_func = original_producer_func
+        worker_liveness_check_interval = original_worker_liveness_check_interval
+        worker_failure_grace_period = original_worker_failure_grace_period
+        shutil.rmtree(test_folder,ignore_errors=True)
+
+# ...def test_loader_worker_failures(...)
