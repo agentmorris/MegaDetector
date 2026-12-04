@@ -1021,6 +1021,12 @@ def _pairwise_compare_batch_results(options,output_index,pairwise_options):
         im_a = filename_to_image_a[fn]
         im_b = filename_to_image_b[fn]
 
+        # Skip images with failures in either result set
+        if ('detections' not in im_a) or (im_a['detections'] is None):
+            continue
+        if ('detections' not in im_b) or (im_b['detections'] is None):
+            continue
+
         im_pair = {}
         im_pair['im_a'] = im_a
         im_pair['im_b'] = im_b
