@@ -27,6 +27,7 @@ from megadetector.utils.path_utils import path_is_abs
 from megadetector.utils.path_utils import clean_filename
 from megadetector.utils.path_utils import insert_before_extension
 from megadetector.utils.wi_taxonomy_utils import load_md_or_speciesnet_file
+from megadetector.visualization.visualization_utils import blur_detections
 from megadetector.visualization.visualization_utils import render_detection_bounding_boxes
 
 
@@ -117,6 +118,10 @@ class VideoVisualizationOptions:
         #: This tests against individual category names ("bear", "moose"), not combined
         #: name strings ("bear_moose").
         self.include_category_names = None
+
+        #: List of detection category names for which we should blur above-threshold
+        #: detections, most commonly ['person'], or None
+        self.category_names_to_blur = None
 
 # ...class VideoVisualizationOptions
 
@@ -487,6 +492,16 @@ def _process_video(video_entry,
             result['error'] = 'Skipped, below minimum length'
             return result
 
+    # Find detection categories we're supposed to blur
+    category_ids_to_blur = set()
+    if options.category_names_to_blur is not None:
+        category_names_to_blur = options.category_names_to_blur
+        if isinstance(category_names_to_blur,str):
+            category_names_to_blur = [category_names_to_blur]
+        for category_id in detector_label_map:
+            if detector_label_map[category_id] in category_names_to_blur:
+                category_ids_to_blur.add(category_id)
+
     # Storage for rendered frames
     rendered_frames = []
 
@@ -528,6 +543,15 @@ def _process_video(video_entry,
             current_frame_number,
             options.confidence_threshold
         )
+
+        # Blur detections in categories we're supposed to blur (these are already
+        # above the confidence threshold)
+        detections_to_blur = []
+        for d in frame_detections:
+            if d['category'] in category_ids_to_blur:
+                detections_to_blur.append(d)
+        if len(detections_to_blur) > 0:
+            blur_detections(pil_image,detections_to_blur)
 
         # Render detections on the frame
         if frame_detections:
@@ -832,6 +856,13 @@ def main():
         action='store_true',
         help='Skip frames before first and after last above-threshold detection')
 
+    parser.add_argument(
+        '--category_names_to_blur',
+        type=str,
+        default=None,
+        help='Comma-separated list of category names to blur (or a single category name, '
+             'typically "person")')
+
     args = parser.parse_args()
 
     # Create options object
@@ -843,6 +874,9 @@ def main():
     options.rendering_fs = args.rendering_fs
     options.fourcc = args.fourcc
     options.trim_to_detections = args.trim_to_detections
+    if args.category_names_to_blur is not None:
+        options.category_names_to_blur = \
+            [s.strip() for s in args.category_names_to_blur.split(',')]
 
     # Run visualization
     visualize_video_output(
@@ -855,3 +889,131 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+#%% Tests
+
+def test_video_blurring():
+    """
+    Render a synthetic video with and without blurring, and verify that only the
+    detections in the blurred category are blurred.
+    """
+
+    import shutil
+
+    from megadetector.utils.ct_utils import make_test_folder
+    from megadetector.utils.ct_utils import write_json
+
+    test_folder = make_test_folder(subfolder='visualize_video_output_tests')
+
+    try:
+
+        ## Write a synthetic video of random noise
+
+        video_dir = os.path.join(test_folder,'videos')
+        os.makedirs(video_dir,exist_ok=True)
+
+        width = 640
+        height = 480
+        n_frames = 4
+        frame_rate = 4.0
+        video_fn_relative = 'noise.avi'
+        video_fn_abs = os.path.join(video_dir,video_fn_relative)
+
+        rng = np.random.default_rng(0)
+        video_writer = cv2.VideoWriter(video_fn_abs,
+                                       cv2.VideoWriter_fourcc(*'MJPG'),
+                                       frame_rate,
+                                       (width, height))
+        assert video_writer.isOpened(), 'Could not open test video writer'
+        for _ in range(0,n_frames):
+            frame = rng.integers(0,256,size=(height,width,3),dtype=np.uint8)
+            video_writer.write(frame)
+        video_writer.release()
+
+        ## Write a results file with a person in the top-left quadrant and an animal in the
+        ## bottom-right quadrant of every frame
+
+        detections = []
+        for i_frame in range(0,n_frames):
+            detections.append({'category':'2','conf':0.9,'bbox':[0.0,0.0,0.5,0.5],
+                               'frame_number':i_frame})
+            detections.append({'category':'1','conf':0.9,'bbox':[0.5,0.5,0.5,0.5],
+                               'frame_number':i_frame})
+
+        results = {
+            'info':{'format_version':'1.5','detector':'synthetic_detector'},
+            'detection_categories':{'1':'animal','2':'person','3':'vehicle'},
+            'images':[{'file':video_fn_relative,
+                       'frame_rate':frame_rate,
+                       'frames_processed':list(range(0,n_frames)),
+                       'detections':detections}]
+        }
+        results_file = os.path.join(test_folder,'results.json')
+        write_json(results_file,results)
+
+        ## Render with and without blurring
+
+        def _render(out_dir,category_names_to_blur):
+            """
+            Render the synthetic video to [out_dir], return the rendered frames.
+            """
+
+            options = VideoVisualizationOptions()
+            options.fourcc = 'MJPG'
+            options.parallelize_rendering = False
+            options.category_names_to_blur = category_names_to_blur
+
+            rendering_results = visualize_video_output(results_file,out_dir,video_dir,options)
+            assert len(rendering_results) == 1, 'Expected one rendering result'
+            assert rendering_results[0]['success'], \
+                'Rendering failed: {}'.format(rendering_results[0]['error'])
+
+            rendered_frames = []
+            video_reader = cv2.VideoCapture(os.path.join(out_dir,video_fn_relative))
+            while True:
+                success, frame = video_reader.read()
+                if not success:
+                    break
+                rendered_frames.append(frame)
+            video_reader.release()
+            assert len(rendered_frames) == n_frames, \
+                'Expected {} rendered frames, found {}'.format(n_frames,len(rendered_frames))
+            return rendered_frames
+
+        # ...def _render(...)
+
+        frames_unblurred = _render(os.path.join(test_folder,'unblurred'),None)
+        frames_blurred = _render(os.path.join(test_folder,'blurred'),'person')
+
+        ## Compare pixel variation within each box, away from the box edges and labels
+
+        person_region = (slice(height//6,height//2 - height//12),
+                         slice(width//12,width//2 - width//12))
+        animal_region = (slice(height//2 + height//6,height - height//12),
+                         slice(width//2 + width//12,width - width//12))
+
+        for i_frame in range(0,n_frames):
+
+            unblurred = frames_unblurred[i_frame]
+            blurred = frames_blurred[i_frame]
+
+            person_std_unblurred = np.std(unblurred[person_region])
+            person_std_blurred = np.std(blurred[person_region])
+            animal_std_unblurred = np.std(unblurred[animal_region])
+            animal_std_blurred = np.std(blurred[animal_region])
+
+            assert person_std_blurred < (0.25 * person_std_unblurred), \
+                'Person region in frame {} was not blurred ({:.2f} vs. {:.2f})'.format(
+                    i_frame,person_std_blurred,person_std_unblurred)
+            assert animal_std_blurred > (0.75 * animal_std_unblurred), \
+                'Animal region in frame {} was unexpectedly blurred ({:.2f} vs. {:.2f})'.format(
+                    i_frame,animal_std_blurred,animal_std_unblurred)
+
+        # ...for each frame
+
+    finally:
+
+        shutil.rmtree(test_folder)
+
+# ...def test_video_blurring(...)
