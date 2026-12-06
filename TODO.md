@@ -737,17 +737,6 @@ E1
 !training
 
 
-## Add blurring to video rendering
-
-visualize_detector_output allows the caller to blur humans; add this functionality to visualize_video_output.
-
-P2
-
-E0
-
-!feature
-
-
 ## Revisit use_map_location on MPS devices in pytorch_detector
 
 In pytorch_detector, we load MD like this on non-Apple (i.e., non-MPS) devices:
