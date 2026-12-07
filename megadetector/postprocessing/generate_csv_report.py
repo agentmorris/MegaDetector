@@ -335,7 +335,7 @@ def generate_csv_report(md_results_file,
                         assert classification_category_id_to_name is not None, \
                             'If classifications are present, category mappings should be present'
 
-                        # On ties, keep the first candidate supplied by the classifier.
+                        # Report only the highest-confidence classifcation
                         classification = max(det['classifications'],key=lambda c: c[1])
                         if classification[1] >= classification_confidence_threshold:
                             classification_category_name = \
