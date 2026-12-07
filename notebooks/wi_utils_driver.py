@@ -413,32 +413,73 @@ common_name = taxonomy_info['common_name']
 print('{} ({}) in {} ({}): {}'.format(taxon,common_name,country,state,allowed))
 
 
+#%% Verify uniqueness and common names in the label file
+
+label_file = r"G:\temp\rc_20261122\labels_4.1.0_20261201_normalized.txt"
+
+with open(label_file,'r') as f:
+    lines = [s.strip() for s in f.readlines() if len(s.strip()) > 0]
+
+print('Read {} lines from {}'.format(len(lines),label_file))
+
+common_to_line = {}
+
+# s = lines[0]
+for s in lines:
+
+    tokens = s.split(';')
+    assert len(tokens) == 7
+    common = tokens[-1]
+
+    # Make sure all taxa have a common name
+    assert len(common) > 0
+
+    # Make sure that if the same common name appears twice, the entries
+    # are identical
+    if common in common_to_line:
+        assert common_to_line[common] == s
+    else:
+        common_to_line[common] = s
+
+
 #%% Geofence updates
 
 import os
 
 repo_root = os.path.expanduser('~/git/cameratrapai')
-script_file = os.path.join(repo_root,'speciesnet/scripts/build_geofence_release.py')
-geofence_base_file = os.path.join(repo_root,'data/geofence_base.json')
+geofence_base_files = [os.path.join(repo_root,'data/geofence_base.json'),os.path.join(repo_root,'data/geofence_base_additions_20261202.json')]
 geofence_fixes_file = os.path.join(repo_root,'data/geofence_fixes.csv')
-taxonomy_file = os.path.join(repo_root,'data/model_package/taxonomy_release.txt')
-model_category_list_file = os.path.join(repo_root,'data/model_package/always_crop_99710272_22x8_v12_epoch_00148.labels.txt')
-# output_file = os.path.join(repo_root,'data/model_package/geofence_release_updated.json')
-output_file = os.path.expanduser('~/models/speciesnet/crop/geofence_release.temporary.json')
 
-assert os.path.isfile(geofence_base_file)
+# model_category_list_file = os.path.join(repo_root,'data/model_package/always_crop_99710272_22x8_v12_epoch_00148.labels.txt')
+# taxonomy_file = os.path.join(repo_root,'data/model_package/taxonomy_release.txt')
+# geofence_output_file = os.path.expanduser('~/models/speciesnet/crop/geofence_release.temporary.json')
+
+model_category_list_file = r'G:\temp\rc_20261122\labels_4.1.0_20261201_normalized.txt'
+taxonomy_file = r'G:\temp\rc_20261122\updates\taxonomy_4.1.0_20261201.txt'
+geofence_output_file = r'G:\temp\rc_20261122\updates\geofence_20261201.json'
+
+rebuild_taxonomy = True
+
+for geofence_base_file in geofence_base_files:
+    assert os.path.isfile(geofence_base_file)
+
+geofence_base_file_string = ','.join(['"' + s.replace('\\','/') + '"' for s in geofence_base_files])
+
 assert os.path.isfile(geofence_fixes_file)
 assert os.path.isfile(model_category_list_file)
-assert os.path.isfile(taxonomy_file)
-assert os.path.isfile(script_file)
 
-cmd = f'python "{script_file}" --base "{geofence_base_file}" --fixes "{geofence_fixes_file}"'
-cmd += f' --output "{output_file}" --trim "{model_category_list_file}"'
-cmd += f' --taxonomy "{taxonomy_file}"'
+cmd = 'python -m speciesnet.scripts.build_geofence_release'
+cmd += f' --base {geofence_base_file_string} --fixes "{geofence_fixes_file}"'
+cmd += f' --output "{geofence_output_file}" --labels_file "{model_category_list_file}"'
+cmd += f' --taxonomy_file "{taxonomy_file}"'
+
+if rebuild_taxonomy:
+    cmd += ' --rebuild_taxonomy_list'
+else:
+    assert os.path.isfile(taxonomy_file)
 
 cmd = cmd.replace('\\','/')
-print(cmd)
-# import clipboard; clipboard.copy(cmd)
+print(cmd); import clipboard; clipboard.copy(cmd)
 
 
 #%% Bulk geofence lookups
