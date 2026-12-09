@@ -450,13 +450,21 @@ repo_root = os.path.expanduser('~/git/cameratrapai')
 geofence_base_files = [os.path.join(repo_root,'data/geofence_base.json'),os.path.join(repo_root,'data/geofence_base_additions_20261202.json')]
 geofence_fixes_file = os.path.join(repo_root,'data/geofence_fixes.csv')
 
-# model_category_list_file = os.path.join(repo_root,'data/model_package/always_crop_99710272_22x8_v12_epoch_00148.labels.txt')
-# taxonomy_file = os.path.join(repo_root,'data/model_package/taxonomy_release.txt')
-# geofence_output_file = os.path.expanduser('~/models/speciesnet/crop/geofence_release.temporary.json')
+model_version = '4.1'
 
-model_category_list_file = r'G:\temp\rc_20261122\labels_4.1.0_20261201_normalized.txt'
-taxonomy_file = r'G:\temp\rc_20261122\updates\taxonomy_4.1.0_20261201.txt'
-geofence_output_file = r'G:\temp\rc_20261122\updates\geofence_20261201.json'
+assert model_version in ('4.0','4.1')
+
+if model_version == '4.0':
+
+    model_category_list_file = os.path.join(repo_root,'data/model_package/always_crop_99710272_22x8_v12_epoch_00148.labels.txt')
+    taxonomy_file = os.path.join(repo_root,'data/model_package/taxonomy_release.txt')
+    geofence_output_file = os.path.join(repo_root,'data/model_package/geofence_release.json')
+
+else:
+
+    model_category_list_file = r'c:\git\agentmorrisprivate\speciesnet-release-prep\labels_4.1.0_20261201_normalized.txt'
+    taxonomy_file = r'G:\temp\rc_20261122\updates\taxonomy_4.1.0_20261201.txt'
+    geofence_output_file = r'G:\temp\rc_20261122\updates\geofence_4.1.0_20261201.json'
 
 rebuild_taxonomy = True
 
@@ -480,6 +488,24 @@ else:
 
 cmd = cmd.replace('\\','/')
 print(cmd); import clipboard; clipboard.copy(cmd)
+
+
+#%% Validate taxonomy file
+
+taxonomy_file = r'G:\temp\rc_20261122\updates\taxonomy_4.1.0_20261201.txt'
+
+with open(taxonomy_file,'r') as f:
+    lines = f.readlines()
+    lines = [s.strip() for s in lines if len(s.strip()) > 0]
+
+print('Read {} taxonomy lines'.format(len(lines)))
+
+for s in lines:
+    tokens = s.split(';')
+    assert len(tokens) == 7
+
+    # Everything should have a common name in the release taxonomy
+    assert len(tokens[-1]) > 0
 
 
 #%% Bulk geofence lookups
