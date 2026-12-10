@@ -222,6 +222,8 @@ def _load_category_name_mappings(mappings):
         output_name = output_name.strip().lower()
         assert (len(input_name) > 0) and (len(output_name) > 0), \
             'Empty name in category name mapping {} --> {}'.format(input_name, output_name)
+        assert input_name not in ('empty', 'failure'), \
+            'Category name mappings can\'t rename "{}"'.format(input_name)
         assert ';' not in input_name, \
             'Category name mapping key {} should be a common name, not a taxonomy string'.format(
                 input_name)
@@ -338,17 +340,35 @@ def _render_image(render_info):
             detection_threshold, classification_threshold
     """
 
-    image = vis_utils.open_image(render_info['input_file'])
-    image = vis_utils.resize_image(image, render_info['width'])
-    detections = render_info['image'].get('detections') or []
-    vis_utils.render_detection_bounding_boxes(
-        detections, image,
-        label_map=render_info['detection_categories'],
-        classification_label_map=render_info['classification_categories'],
-        confidence_threshold=render_info['detection_threshold'],
-        classification_confidence_threshold=render_info['classification_threshold'],
-        max_classifications=1)
-    image.save(render_info['output_file'], quality=85)
+    try:
+        image = vis_utils.open_image(render_info['input_file'])
+        image = vis_utils.resize_image(image, render_info['width'])
+        detections = render_info['image'].get('detections') or []
+        vis_utils.render_detection_bounding_boxes(
+            detections, image,
+            label_map=render_info['detection_categories'],
+            classification_label_map=render_info['classification_categories'],
+            confidence_threshold=render_info['detection_threshold'],
+            classification_confidence_threshold=render_info['classification_threshold'],
+            max_classifications=1)
+        image.save(render_info['output_file'], quality=85)
+    except Exception as e:
+        print('Warning: could not render {}: {}'.format(render_info['input_file'], str(e)))
+
+
+def _ascii_html(s):
+    """
+    Replaces non-ASCII characters with HTML character references, since write_html_image_list
+    writes in the system encoding and drops non-ASCII characters from titles.
+
+    Args:
+        s (str): HTML text
+
+    Returns:
+        str: [s], ASCII-only
+    """
+
+    return s.encode('ascii', 'xmlcharrefreplace').decode('ascii')
 
 
 def _pct(n, d):
@@ -456,7 +476,8 @@ def compare_classification_results(options):
 
         for fn in fns_to_render:
 
-            output_fn_relative = 'images/' + flatten_path(fn)
+            # The index keeps names unique; flatten_path can map two filenames to one name
+            output_fn_relative = 'images/{:06d}_{}'.format(len(render_infos), flatten_path(fn))
             render_infos.append({
                 'input_file': os.path.join(options.image_folder, fn),
                 'output_file': os.path.join(options.output_folder, output_fn_relative),
@@ -470,7 +491,7 @@ def compare_classification_results(options):
                 html.escape(fn), name_a,
                 name_a, html.escape(label_a), labels_a[fn][1],
                 name_b, html.escape(label_b), labels_b[fn][1])
-            html_images.append({'filename': output_fn_relative, 'title': title,
+            html_images.append({'filename': output_fn_relative, 'title': _ascii_html(title),
                                 'textStyle': 'font-family:sans-serif;font-size:80%;'})
 
         # ...for each image to render
@@ -480,8 +501,8 @@ def compare_classification_results(options):
                 name_a, html.escape(label_a), name_b, html.escape(label_b),
                 len(fns), len(fns_to_render))
         write_html_image_list(os.path.join(options.output_folder, page), html_images,
-                              {'headerHtml': header,
-                               'pageTitle': '{} vs {}'.format(name_a, name_b)})
+                              {'headerHtml': _ascii_html(header),
+                               'pageTitle': _ascii_html('{} vs {}'.format(name_a, name_b))})
 
     # ...for each disagreement
 
@@ -780,23 +801,29 @@ def test_get_image_labels():
     are applied before that choice.
     """
 
+    # os.path.isabs('/imgs') is False on Windows (Python 3.13+), so build a real absolute path
+    image_folder = os.path.abspath('imgs')
+
+    def _abs(fn):
+        return os.path.join(image_folder, 'a', fn)
+
     results = _make_test_results(
         [
-            {'file': '/imgs/a/failure.jpg', 'failure': 'synthetic failure', 'detections': None},
-            {'file': '/imgs/a/empty.jpg', 'detections': [{'category': '1', 'conf': 0.05}]},
+            {'file': _abs('failure.jpg'), 'failure': 'synthetic failure', 'detections': None},
+            {'file': _abs('empty.jpg'), 'detections': [{'category': '1', 'conf': 0.05}]},
             # A generic "animal" at 0.9 should lose to a named "mule deer" at 0.6
-            {'file': '/imgs/a/named.jpg', 'detections': [
+            {'file': _abs('named.jpg'), 'detections': [
                 {'category': '1', 'conf': 0.9, 'classifications': [['1', 0.9]]},
                 {'category': '1', 'conf': 0.5, 'classifications': [['2', 0.6]]}]},
             # With no above-threshold classification, the most confident detection category wins
-            {'file': '/imgs/a/fallback.jpg', 'detections': [
+            {'file': _abs('fallback.jpg'), 'detections': [
                 {'category': '2', 'conf': 0.8},
                 {'category': '1', 'conf': 0.3, 'classifications': [['0', 0.2]]}]},
             {'file': 'rel/no_detections.jpg', 'detections': []}
         ],
         {'0': 'id;aves;;;;;bird', '1': 'id;;;;;;animal', '2': 'id;mammalia;a;b;c;d;mule deer'})
 
-    labels = _get_image_labels(results, 0.15, 0.5, '/imgs')
+    labels = _get_image_labels(results, 0.15, 0.5, image_folder)
     assert labels['a/failure.jpg'][0] == 'failure', 'Failed image not labeled as a failure'
     assert labels['a/empty.jpg'][0] == 'empty', 'Below-threshold image not labeled as empty'
     assert labels['a/named.jpg'] == ('mule deer', 0.6), \
@@ -810,7 +837,7 @@ def test_get_image_labels():
     assert mappings == {'mule deer': 'deer', 'person': 'human'}, \
         'Mapping names not normalized: {}'.format(mappings)
     mapped_names = set()
-    mapped_labels = _get_image_labels(results, 0.15, 0.5, '/imgs', mappings, mapped_names)
+    mapped_labels = _get_image_labels(results, 0.15, 0.5, image_folder, mappings, mapped_names)
     assert mapped_labels['a/named.jpg'] == ('deer', 0.6), 'Mapping not applied to a class'
     assert mapped_labels['a/fallback.jpg'] == ('human', 0.8), \
         'Mapping not applied to a detection category'
@@ -820,7 +847,7 @@ def test_get_image_labels():
 
     # A class mapped to a generic name is generic, so the image falls back to the most
     # confident generic label
-    labels = _get_image_labels(results, 0.15, 0.5, '/imgs', {'mule deer': 'animal'})
+    labels = _get_image_labels(results, 0.15, 0.5, image_folder, {'mule deer': 'animal'})
     assert labels['a/named.jpg'] == ('animal', 0.9), \
         'Class mapped to a generic name should be generic, got {}'.format(labels['a/named.jpg'])
 
@@ -854,6 +881,7 @@ def test_load_category_name_mappings():
             {'a': 'x', 'A ': 'y'},
             _write_csv([['input_name', 'output_name'], ['deer', 'cervid'], ['deer', 'bovid']]),
             {'uid;mammalia;;;;;deer': 'x'},
+            {'empty': 'blank'},
             _write_csv([['from', 'to'], ['x', 'y']]),
             _write_csv([['input_name', 'output_name'], ['x', '']])
         ]
@@ -887,8 +915,9 @@ def test_compare_classification_results():
 
         image_folder = os.path.join(test_folder, 'images')
         os.makedirs(image_folder)
-        fns = ['site1/deer.jpg', 'site1/fox.jpg', 'site2/blank.jpg']
-        for fn in fns:
+        # site1~fox.jpg flattens to the same name as site1/fox.jpg; missing.jpg is not on disk
+        fns = ['site1/deer.jpg', 'site1/fox.jpg', 'site2/blank.jpg', 'site1~fox.jpg', 'missing.jpg']
+        for fn in fns[:4]:
             os.makedirs(os.path.dirname(os.path.join(image_folder, fn)), exist_ok=True)
             Image.new('RGB', (64, 48), (90, 120, 90)).save(os.path.join(image_folder, fn))
 
@@ -900,9 +929,11 @@ def test_compare_classification_results():
         # A and B agree on deer.jpg; B calls the fox a cat; blank.jpg is only in A
         classification_categories = {'0': 'mule deer', '1': 'red fox', '2': 'domestic cat'}
         results_a = _make_test_results([_image(fns[0], '0', 0.9), _image(fns[1], '1', 0.8),
-                                        {'file': fns[2], 'detections': []}],
+                                        {'file': fns[2], 'detections': []},
+                                        _image(fns[3], '1', 0.8), _image(fns[4], '1', 0.8)],
                                        classification_categories)
-        results_b = _make_test_results([_image(fns[0], '0', 0.7), _image(fns[1], '2', 0.6)],
+        results_b = _make_test_results([_image(fns[0], '0', 0.7), _image(fns[1], '2', 0.6),
+                                        _image(fns[3], '2', 0.6), _image(fns[4], '2', 0.6)],
                                        classification_categories)
 
         options = ClassificationComparisonOptions()
@@ -912,25 +943,34 @@ def test_compare_classification_results():
         write_json(options.results_file_b, results_b)
         options.image_folder = image_folder
         options.output_folder = os.path.join(test_folder, 'report')
+        options.name_b = 'B (ü)'
 
+        # The missing image is skipped with a warning, rather than stopping the report
         results = compare_classification_results(options)
-        assert (results.n_images == 2) and (results.n_agree == 1), \
-            'Expected 1 of 2 images to agree, got {} of {}'.format(results.n_agree, results.n_images)
+        assert (results.n_images == 4) and (results.n_agree == 1), \
+            'Expected 1 of 4 images to agree, got {} of {}'.format(results.n_agree, results.n_images)
 
         with open(results.html_output_file, 'r', encoding='utf-8') as f:
             index_html = f.read()
         assert '1 images that occur in only one file' in index_html, \
             'Images in only one file not reported'
-        assert 'cell_' in index_html, 'No link to the disagreement page'
+        assert 'cell_000.html' in index_html, 'No link to the disagreement page'
+
+        # The disagreement page keeps the non-ASCII name, written as an HTML character reference
+        with open(os.path.join(options.output_folder, 'cell_000.html'), 'r', encoding='ascii') as f:
+            cell_html = f.read()
+        assert 'B (&#252;) says' in cell_html, 'Non-ASCII name lost on the disagreement page'
+
+        # Two filenames that flatten to the same name are rendered to two different files
         rendered_images = os.listdir(os.path.join(options.output_folder, 'images'))
-        assert rendered_images == [flatten_path(fns[1])], \
-            'Expected only the disagreement to be rendered, got {}'.format(rendered_images)
+        assert len(rendered_images) == 2, \
+            'Expected the two existing disagreement images, got {}'.format(rendered_images)
 
         # A mapping that renames B's "domestic cat" to "red fox" makes A and B agree everywhere
         options.output_folder = os.path.join(test_folder, 'report_mapped')
         options.category_name_mappings_b = {'domestic cat': 'red fox'}
         results = compare_classification_results(options)
-        assert results.n_agree == 2, 'Mapping did not resolve the disagreement'
+        assert results.n_agree == 4, 'Mapping did not resolve the disagreements'
 
     finally:
 
