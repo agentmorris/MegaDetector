@@ -33,6 +33,7 @@ from megadetector.detection.video_utils import video_progress_bar_description
 from megadetector.detection.run_detector import load_detector
 from megadetector.detection.run_detector import is_gpu_available
 from megadetector.detection.run_detector import try_download_known_detector
+from megadetector.detection.run_detector import check_augmentation_support
 from megadetector.postprocessing.validate_batch_results import \
         ValidateBatchResultsOptions, validate_batch_results
 
@@ -380,10 +381,13 @@ def _run_detector_on_videos_with_queue(video_folder,
                          detector_options,
                          verbose,
                          image_size)
+        # _run_loader_worker() reports exceptions in the worker to the consumer
+        worker_args = (_video_producer_func,frame_queue,'Loader worker {}'.format(i_chunk),
+                       producer_args)
         if use_threads_for_queue:
-            producer = Thread(target=_video_producer_func,args=producer_args)
+            producer = Thread(target=run_detector_batch._run_loader_worker,args=worker_args)
         else:
-            producer = Process(target=_video_producer_func,args=producer_args)
+            producer = Process(target=run_detector_batch._run_loader_worker,args=worker_args)
         producers.append(producer)
 
     for producer in producers:
@@ -418,6 +422,18 @@ def _run_detector_on_videos_with_queue(video_folder,
 
     pbar = tqdm(total=n_videos,desc=video_progress_bar_description)
 
+    def _find_missing_video_info():
+        """
+        Used while we're waiting for per-video information from the producers; returns a
+        description of the problem if every producer has stopped, but we're still missing
+        information for some videos, otherwise None.
+        """
+
+        if any(p.is_alive() for p in producers):
+            return None
+        return 'All loader workers stopped, but information for {} of {} videos never arrived'.format(
+            n_videos - len(video_info),n_videos)
+
     def _receive_video_info(wait):
         """
         Called every time the consumer (i.e., the inference worker) has results to report,
@@ -427,8 +443,9 @@ def _run_detector_on_videos_with_queue(video_folder,
         from the producer worker via [metadata_queue], and transfers that metadata to
         [video_info].
 
-        If [wait] is True, blocks until we have information for every video; otherwise just
-        reads whatever is available.  In practice [wait] will only be True after the consumer
+        If [wait] is True, blocks until we have information for every video (or raises an
+        exception if the producers stop before we do); otherwise just reads whatever is
+        available.  In practice [wait] will only be True after the consumer
         (i.e., inference) has finished, during normal calls after an inference batch, [wait]
         will be False.
 
@@ -439,7 +456,11 @@ def _run_detector_on_videos_with_queue(video_folder,
 
         while len(video_info) < n_videos:
             try:
-                info = metadata_queue.get(block=wait)
+                if wait:
+                    info = run_detector_batch._get_with_liveness_check(metadata_queue,
+                                                                       _find_missing_video_info)
+                else:
+                    info = metadata_queue.get(block=False)
             except queue.Empty:
                 break
             assert info['video'] not in video_info, \
@@ -542,7 +563,8 @@ def _run_detector_on_videos_with_queue(video_folder,
             batch_size=batch_size,
             checkpoint_path=None,
             checkpoint_frequency=-1,
-            result_callback=_consumer_result_callback)
+            result_callback=_consumer_result_callback,
+            producers=producers)
 
         ## Clean up
 
@@ -556,7 +578,8 @@ def _run_detector_on_videos_with_queue(video_folder,
 
     except BaseException:
 
-        # E.g., the model couldn't be loaded, or a checkpoint couldn't be written
+        # E.g., the model couldn't be loaded, a checkpoint couldn't be written, or a loader
+        # worker failed
         pbar.close()
         run_detector_batch._stop_producers(producers,[frame_queue,metadata_queue])
         raise
@@ -832,6 +855,10 @@ def process_videos(options):
     if not os.path.isfile(model_file):
         raise ValueError('{} is not a known model name or an existing model file'.format(
             options.model_file))
+
+    # Error if augmentation is enabled for a no-augmentation-support model
+    if options.augment:
+        check_augmentation_support(model_file)
 
     detector_options = options.detector_options
     if detector_options is None:

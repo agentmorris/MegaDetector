@@ -1,3 +1,5 @@
+#%% Header
+
 """
 
 visualization_utils.py
@@ -24,8 +26,6 @@ from functools import partial
 
 from megadetector.utils.path_utils import find_images
 from megadetector.data_management import annotation_constants
-from megadetector.data_management.annotation_constants import \
-    detector_bbox_category_id_to_name
 from megadetector.utils.ct_utils import sort_list_of_dicts_by_key
 from megadetector.utils.ct_utils import round_float
 
@@ -47,11 +47,6 @@ TEXTALIGN_CENTER = 2
 
 VTEXTALIGN_TOP = 0
 VTEXTALIGN_BOTTOM = 1
-
-# Convert category ID from int to str
-DEFAULT_DETECTOR_LABEL_MAP = {
-    str(k): v for k, v in detector_bbox_category_id_to_name.items()
-}
 
 # Constants controlling retry behavior when fetching images from URLs
 n_retries = 10
@@ -1176,13 +1171,17 @@ def render_megadb_bounding_boxes(boxes_info, image):
     display_strs = []
     classes = []  # ints, for selecting colors
 
+    detector_category_name_to_id = {}
+    for category_id, category_name in annotation_constants.DEFAULT_DETECTOR_LABEL_MAP.items():
+        detector_category_name_to_id[category_name] = int(category_id)
+
     for b in boxes_info:
         x_min, y_min, w_rel, h_rel = b['bbox']
         y_max = y_min + h_rel
         x_max = x_min + w_rel
         display_boxes.append([y_min, x_min, y_max, x_max])
         display_strs.append([b['category']])
-        classes.append(annotation_constants.detector_bbox_category_name_to_id[b['category']])
+        classes.append(detector_category_name_to_id[b['category']])
 
     display_boxes = np.array(display_boxes)
     draw_bounding_boxes_on_image(image, display_boxes, classes, display_strs=display_strs)
@@ -1312,7 +1311,7 @@ def draw_bounding_boxes_on_file(input_file,
                                 output_file,
                                 detections,
                                 confidence_threshold=0.0,
-                                detector_label_map=DEFAULT_DETECTOR_LABEL_MAP,
+                                detector_label_map=annotation_constants.DEFAULT_DETECTOR_LABEL_MAP,
                                 thickness=DEFAULT_BOX_THICKNESS,
                                 expansion=0,
                                 colormap=None,
@@ -1782,7 +1781,9 @@ def parallel_get_image_sizes(filenames,
                              max_workers=16,
                              use_threads=True,
                              recursive=True,
-                             verbose=False):
+                             verbose=False,
+                             return_relative_paths=False,
+                             force_forward_slashes=True):
     """
     Retrieve image sizes for a list or folder of images
 
@@ -1796,15 +1797,21 @@ def parallel_get_image_sizes(filenames,
         recursive (bool, optional): if [filenames] is a folder, whether to search recursively
             for images. Ignored if [filenames] is a list.
         verbose (bool, optional): enable additional debug output
+        return_relative_paths (bool, optional): if [filenames] is a folder, return relative
+            paths instead of absolute paths.  Ignored if [filenames] is not a folder
+        force_forward_slashes (bool, optional): always use forward slashes in returned filenames
 
     Returns:
         dict: a dict mapping filenames to (w,h) tuples; the value will be None for images that fail
-        to load.  Filenames will always be absolute.
+        to load.
     """
+
+    input_folder = None
 
     if isinstance(filenames,str) and os.path.isdir(filenames):
         if verbose:
             print('Enumerating images in {}'.format(filenames))
+        input_folder = filenames
         filenames = find_images(filenames,recursive=recursive,return_relative_paths=False)
 
     n_workers = min(max_workers,len(filenames))
@@ -1837,9 +1844,15 @@ def parallel_get_image_sizes(filenames,
 
     to_return = {}
     for i_file,filename in enumerate(filenames):
+        if (input_folder is not None) and return_relative_paths:
+            filename = os.path.relpath(filename,input_folder)
+        if force_forward_slashes:
+            filename = filename.replace('\\','/')
         to_return[filename] = results[i_file]
 
     return to_return
+
+# ...def parallel_get_image_sizes(...)
 
 
 #%% Image integrity checking functions
@@ -2214,7 +2227,9 @@ class TestVisualizationUtils:
         """
 
         # Good images: should return positive (w,h) tuples
-        sizes = parallel_get_image_sizes(self.good_images,max_workers=2)
+        sizes = parallel_get_image_sizes(self.good_images,
+                                         max_workers=2,
+                                         force_forward_slashes=False)
         assert set(sizes.keys()) == set(self.good_images)
         for fn,size in sizes.items():
             assert size is not None, 'No size returned for {}'.format(fn)
@@ -2223,7 +2238,9 @@ class TestVisualizationUtils:
                 'Invalid size {} for {}'.format(size,fn)
 
         # Corrupt images: should return None
-        sizes_corrupt = parallel_get_image_sizes(self.corrupt_images,max_workers=2)
+        sizes_corrupt = parallel_get_image_sizes(self.corrupt_images,
+                                                 max_workers=2,
+                                                 force_forward_slashes=False)
         for fn in self.corrupt_images:
             assert sizes_corrupt[fn] is None, \
                 'Expected None size for corrupt image {}, got {}'.format(

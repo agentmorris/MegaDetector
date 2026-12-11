@@ -44,7 +44,6 @@ from copy import deepcopy
 
 from megadetector.utils.wi_taxonomy_utils import load_md_or_speciesnet_file
 from megadetector.utils.ct_utils import get_max_conf
-from megadetector.utils.ct_utils import is_list_sorted
 from megadetector.detection.run_detector import \
     get_typical_confidence_threshold_from_results
 from megadetector.data_management.read_exif import \
@@ -333,15 +332,11 @@ def generate_csv_report(md_results_file,
 
                     if ('classifications' in det) and (len(det['classifications']) > 0):
 
-                        # Classifications should always be sorted by confidence.  Not
-                        # technically required, but always true in practice.
-                        assert is_list_sorted([c[1] for c in det['classifications']], reverse=True), \
-                            'This script does not yet support unsorted classifications'
                         assert classification_category_id_to_name is not None, \
                             'If classifications are present, category mappings should be present'
 
-                        # Only use the first classification
-                        classification = det['classifications'][0]
+                        # Report only the highest-confidence classifcation
+                        classification = max(det['classifications'],key=lambda c: c[1])
                         if classification[1] >= classification_confidence_threshold:
                             classification_category_name = \
                                 classification_category_id_to_name[classification[0]]

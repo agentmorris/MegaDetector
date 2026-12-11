@@ -379,7 +379,7 @@ if False:
 
     from megadetector.utils.path_utils import _get_file_size,get_file_sizes
 
-    n_videos_to_sample = 10
+    n_videos_to_sample = 25
 
     video_filenames = video_utils.find_videos(input_folder,recursive=True)
     random.seed(0)
@@ -424,9 +424,28 @@ if False:
 
     # shutil.rmtree(size_test_frame_folder)
     print('')
-    print('Video size: {}'.format(humanfriendly.format_size(total_input_size)))
-    print('Frame size: {}'.format(humanfriendly.format_size(total_output_size)))
-    print('Ratio: {}'.format(total_output_size/total_input_size))
+    print('Video size (sampled data): {}'.format(humanfriendly.format_size(total_input_size)))
+    print('Frame size (sampled data): {}'.format(humanfriendly.format_size(total_output_size)))
+    frame_to_video_ratio = total_output_size/total_input_size
+    print('Ratio: {}'.format(frame_to_video_ratio))
+
+
+    #%% Extrapolate to total size
+
+    from megadetector.utils.path_utils import get_file_sizes
+
+    filename_to_size = get_file_sizes(filenames=video_filenames,
+                                      max_workers=8,
+                                      use_threads=True,
+                                      verbose=False,
+                                      recursive=True,
+                                      convert_slashes=True,
+                                      return_relative_paths=False)
+
+    total_video_size_bytes = sum(filename_to_size.values())
+    print('Video size (all data): {}'.format(humanfriendly.format_size(total_video_size_bytes)))
+    print('Estimated frame size (all data): {}'.format(humanfriendly.format_size(
+        total_video_size_bytes * frame_to_video_ratio)))
 
 
 #%% End notebook: turn this script into a notebook (how meta!)

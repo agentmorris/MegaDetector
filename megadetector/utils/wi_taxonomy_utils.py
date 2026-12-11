@@ -32,7 +32,7 @@ from megadetector.utils.ct_utils import (
 from megadetector.postprocessing.validate_batch_results import \
     validate_batch_results, ValidateBatchResultsOptions
 
-from megadetector.detection.run_detector import DEFAULT_DETECTOR_LABEL_MAP
+from megadetector.data_management.annotation_constants import DEFAULT_DETECTOR_LABEL_MAP
 from megadetector.detection.run_detector_batch import current_format_version
 
 md_category_id_to_name = DEFAULT_DETECTOR_LABEL_MAP
@@ -1479,8 +1479,8 @@ class TaxonomyHandler:
 
             species_rules = self.taxonomy_string_to_geofencing_rules[species_string]
 
-            if len(species_rules.keys()) > 1:
-                print('Warning: taxon {} has both allow and block rules'.format(species_string))
+            # if len(species_rules.keys()) > 1:
+            #    print('Warning: taxon {} has both allow and block rules'.format(species_string))
 
             for rule_type in species_rules.keys():
 

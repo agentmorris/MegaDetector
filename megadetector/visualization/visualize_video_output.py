@@ -21,25 +21,25 @@ from tqdm import tqdm
 from PIL import Image
 import numpy as np
 
-from megadetector.data_management.annotation_constants import detector_bbox_category_id_to_name
+from megadetector.data_management.annotation_constants import DEFAULT_DETECTOR_LABEL_MAP
 from megadetector.detection.video_utils import run_callback_on_frames, default_fourcc, is_video_file
 from megadetector.utils.path_utils import path_is_abs
 from megadetector.utils.path_utils import clean_filename
 from megadetector.utils.path_utils import insert_before_extension
 from megadetector.utils.wi_taxonomy_utils import load_md_or_speciesnet_file
+from megadetector.visualization.visualization_utils import blur_detections
 from megadetector.visualization.visualization_utils import render_detection_bounding_boxes
 
 
 #%% Constants
 
-# This will only be used if a category mapping is not available in the results file
-DEFAULT_DETECTOR_LABEL_MAP = {
-    str(k): v for k, v in detector_bbox_category_id_to_name.items()
-}
-
-DEFAULT_CLASSIFICATION_THRESHOLD = 0.4
+# Default confidence threshold for visualizing detections
 DEFAULT_DETECTION_THRESHOLD = 0.15
 
+# Default confidence threshold for reporting classifications
+DEFAULT_CLASSIFICATION_THRESHOLD = 0.4
+
+# Sentinel values
 NO_FRAMES_STRING = 'No frames with detections to process'
 SKIPPED_STRING = 'Skipped'
 
@@ -53,7 +53,7 @@ class VideoVisualizationOptions:
 
     def __init__(self):
 
-        #: Confidence threshold for including detections
+        #: Confidence threshold for visualizing detections
         self.confidence_threshold = DEFAULT_DETECTION_THRESHOLD
 
         #: Sample N videos to process (-1 for all videos)
@@ -62,7 +62,7 @@ class VideoVisualizationOptions:
         #: Random seed for sampling
         self.random_seed = None
 
-        #: Confidence threshold for including classifications
+        #: Confidence threshold for reporting classifications
         self.classification_confidence_threshold = DEFAULT_CLASSIFICATION_THRESHOLD
 
         #: Frame rate for output videos. Either a float (fps) or 'auto' to calculate
@@ -122,6 +122,10 @@ class VideoVisualizationOptions:
         #: This tests against individual category names ("bear", "moose"), not combined
         #: name strings ("bear_moose").
         self.include_category_names = None
+
+        #: List of detection category names for which we should blur above-threshold
+        #: detections, most commonly ['person'], or None
+        self.category_names_to_blur = None
 
 # ...class VideoVisualizationOptions
 
@@ -492,6 +496,16 @@ def _process_video(video_entry,
             result['error'] = 'Skipped, below minimum length'
             return result
 
+    # Find detection categories we're supposed to blur
+    category_ids_to_blur = set()
+    if options.category_names_to_blur is not None:
+        category_names_to_blur = options.category_names_to_blur
+        if isinstance(category_names_to_blur,str):
+            category_names_to_blur = [category_names_to_blur]
+        for category_id in detector_label_map:
+            if detector_label_map[category_id] in category_names_to_blur:
+                category_ids_to_blur.add(category_id)
+
     # Storage for rendered frames
     rendered_frames = []
 
@@ -533,6 +547,15 @@ def _process_video(video_entry,
             current_frame_number,
             options.confidence_threshold
         )
+
+        # Blur detections in categories we're supposed to blur (these are already
+        # above the confidence threshold)
+        detections_to_blur = []
+        for d in frame_detections:
+            if d['category'] in category_ids_to_blur:
+                detections_to_blur.append(d)
+        if len(detections_to_blur) > 0:
+            blur_detections(pil_image,detections_to_blur)
 
         # Render detections on the frame
         if frame_detections:
@@ -648,7 +671,8 @@ def visualize_video_output(detector_output_path,
     print('Loading results from {}'.format(detector_output_path))
     results_data = load_md_or_speciesnet_file(detector_output_path)
 
-    # Get label mappings
+    # Get label mappings; the default detector categories are only used if a category
+    # mapping is not available in the results file
     detector_label_map = results_data.get('detection_categories', DEFAULT_DETECTOR_LABEL_MAP)
     classification_label_map = results_data.get('classification_categories', {})
 
@@ -836,6 +860,13 @@ def main():
         action='store_true',
         help='Skip frames before first and after last above-threshold detection')
 
+    parser.add_argument(
+        '--category_names_to_blur',
+        type=str,
+        default=None,
+        help='Comma-separated list of category names to blur (or a single category name, '
+             'typically "person")')
+
     args = parser.parse_args()
 
     # Create options object
@@ -847,6 +878,10 @@ def main():
     options.rendering_fs = args.rendering_fs
     options.fourcc = args.fourcc
     options.trim_to_detections = args.trim_to_detections
+
+    if args.category_names_to_blur is not None:
+        options.category_names_to_blur = \
+            [s.strip() for s in args.category_names_to_blur.split(',')]
 
     # Run visualization
     visualize_video_output(

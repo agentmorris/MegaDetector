@@ -134,6 +134,12 @@ quiet_mode = True
 # unless you want to live at the cutting edge.
 image_size = None
 
+# Batch size when running MD (None for model default, typically 1)
+batch_size = None
+
+# Confidence threshold at inference time (None for default)
+detection_threshold = None
+
 # Should we include image size, timestamp, and/or EXIF data in MD output?
 include_image_size = False
 include_image_timestamp = False
@@ -217,9 +223,6 @@ yolo_dataset_file = None
 # 'yolov5' or 'yolov8'; assumes YOLOv5 if this is None
 yolo_model_type = None
 
-# Inference batch size
-yolo_batch_size = 1
-
 # Should we remove intermediate files used for running YOLOv5's val.py?
 #
 # Only relevant if use_yolo_inference_scripts is True.
@@ -287,15 +290,13 @@ if render_animals_only:
 
 #%% Variables I set for each job
 
-input_path = '/drive/organization'
-organization_name_short = 'organization'
-job_date = None # '2026-10-01'
+input_path = 'g:/temp/md-test-images'
+organization_name_short = 'md-test'
+job_date = '2026-10-01'
 model_file = 'MDV5A' # 'MDV5A', 'MDV5B', 'MDV4', 'MDv1000-redwood'
 
-# Number of jobs to split data into, typically equal to the number of available GPUs, though
-# when using an image loading queue, I typically use ~10 jobs per GPU;  those serve as de
-# facto checkpoints.
-n_jobs = 10
+# Number of jobs to split data into, I typically set this to be the same as n_gpus.
+n_jobs = 1
 n_gpus = 1
 
 # Set to "None" when using an image loading queue, which doesn't currently support
@@ -422,6 +423,20 @@ if custom_taxa_list is not None:
         'Could not find custom taxa file {}'.format(custom_taxa_list)
     assert custom_taxa_stage in ('before_smoothing','after_smoothing')
 
+    # First try loading the SpeciesNet taxonomy from the public model package
+    if taxonomy_file is None:
+
+        try:
+            from speciesnet.utils import ModelInfo
+            from speciesnet import DEFAULT_MODEL as default_classification_model
+            model = ModelInfo(default_classification_model)
+            taxonomy_file = model.taxonomy
+        except Exception as e:
+            print('Warning: error retrieving SpeciesNet taxonomy file: {}'.format(str(e)))
+            taxonomy_file = None
+
+    # If that didn't work, download the latest version from GitHub (the lila.science URL points
+    # to the latest version)
     if taxonomy_file is None:
 
         local_taxonomy_file = os.path.join(filename_base,'taxonomy_release.txt')
@@ -444,8 +459,7 @@ if custom_taxa_list is not None:
     restrict_to_taxa_list(taxa_list=custom_taxa_list,
                           speciesnet_taxonomy_file=taxonomy_file,
                           input_file=None,
-                          output_file=None,
-                          use_original_common_names_if_available=True)
+                          output_file=None)
 
 
 #%% Enumerate files
@@ -559,7 +573,7 @@ for i_task,task in enumerate(task_info):
         else:
             augment_string = '--augment_enabled 0'
 
-        batch_string = '--batch_size {}'.format(yolo_batch_size)
+        batch_string = '--batch_size {}'.format(batch_size)
 
         symlink_folder = path_join(filename_base,'symlinks','symlinks_{}'.format(
             str(i_task).zfill(3)))
@@ -599,6 +613,8 @@ for i_task,task in enumerate(task_info):
             cmd += ' --yolo_dataset_file "{}"'.format(yolo_dataset_file)
         if yolo_model_type is not None:
             cmd += ' --model_type {}'.format(yolo_model_type)
+        if detection_threshold is not None:
+            cmd += ' --conf_thres {}'.format(detection_threshold)
 
         if not use_symlinks_for_yolo_inference:
             cmd += ' --no_use_symlinks'
@@ -606,6 +622,9 @@ for i_task,task in enumerate(task_info):
         cmd += '\n'
 
     elif use_tiled_inference:
+
+        assert detection_threshold is None, \
+            'Non-default inference-time thresholds are not supported by tiled inference'
 
         if tiling_folder_base is None:
             tiling_folder_base = filename_base
@@ -641,6 +660,9 @@ for i_task,task in enumerate(task_info):
 
         if image_queue_loader_workers is not None:
             cmd += ' --loader_workers {}'.format(image_queue_loader_workers)
+
+        if batch_size is not None:
+            cmd += ' --batch_size {}'.format(batch_size)
 
         cmd += ' --n_patch_extraction_workers 4'
 
@@ -686,6 +708,10 @@ for i_task,task in enumerate(task_info):
             cmd += ' --include_image_timestamp'
         if include_exif_data:
             cmd += ' --include_exif_data'
+        if batch_size is not None:
+            cmd += ' --batch_size {}'.format(batch_size)
+        if detection_threshold is not None:
+            cmd += ' --threshold {}'.format(detection_threshold)
         if augment:
             if image_size is None:
                 print('\n** Warning: you are using --augment with the default image size, '
@@ -838,6 +864,7 @@ if run_tasks_in_notebook:
                                               quiet=quiet_mode,
                                               image_size=image_size,
                                               augment=augment,
+                                              batch_size=batch_size,
                                               detector_options=detector_options)
         elapsed = time.time() - start_time
 
@@ -1628,8 +1655,7 @@ if (custom_taxa_list is not None) and (custom_taxa_stage == 'before_smoothing'):
                           speciesnet_taxonomy_file=taxonomy_file,
                           input_file=ensemble_output_file_image_level_md_format,
                           output_file=custom_taxa_output_file,
-                          allow_walk_down=custom_taxa_allow_walk_down,
-                          use_original_common_names_if_available=True)
+                          allow_walk_down=custom_taxa_allow_walk_down)
 
 else:
 
@@ -1910,8 +1936,7 @@ if (custom_taxa_list is not None) and (custom_taxa_stage == 'after_smoothing'):
                           speciesnet_taxonomy_file=taxonomy_file,
                           input_file=sequence_smoothed_classification_file,
                           output_file=custom_taxa_output_file,
-                          allow_walk_down=custom_taxa_allow_walk_down,
-                          use_original_common_names_if_available=True)
+                          allow_walk_down=custom_taxa_allow_walk_down)
 
 
 #%% Preview (post-custom_taxa-smoothing)

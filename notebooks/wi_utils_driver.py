@@ -11,10 +11,27 @@ Utility cells to work with the wi_taxonomy_utils module.
 #%% Imports and constants
 
 import os
+import json
 
-model_base = os.path.expanduser('~/models/speciesnet')
-geofencing_file = os.path.join(model_base,'crop','geofence_release.20251208.json')
-taxonomy_file = os.path.join(model_base,'crop','taxonomy_release.20251208.txt')
+# Should we use the geofence from the released package (True), or the source (False)?
+use_model_geofence = True
+
+# model_base = os.path.expanduser('~/models/speciesnet/crop')
+model_base = 'g:/temp/rc_20261122/speciesnet_4.1.0_rc_20261202'
+speciesnet_code_base = r'c:/git/cameratrapai'
+
+classifier_labels_file = None
+
+if use_model_geofence:
+    model_info_file = os.path.join(model_base,'info.json')
+    with open(model_info_file,'r') as f:
+        model_info = json.load(f)
+    geofencing_file = os.path.join(model_base,model_info['geofence'])
+    taxonomy_file = os.path.join(model_base,model_info['taxonomy'])
+    classifier_labels_file = os.path.join(model_base,model_info['classifier_labels'])
+else:
+    geofencing_file = os.path.join(speciesnet_code_base,'data/model_package/geofence_release.json')
+    taxonomy_file = os.path.join(speciesnet_code_base,'data/model_package/taxonomy_release.txt')
 
 # This is not part of the model package, it comes from:
 #
@@ -23,8 +40,9 @@ taxonomy_file = os.path.join(model_base,'crop','taxonomy_release.20251208.txt')
 # wget "https://raw.githubusercontent.com/lukes/ISO-3166-Countries-with-Regional-Codes/refs/heads/master/all/all.csv" -O ~/models/speciesnet/country-codes.csv
 country_code_file = os.path.join(model_base,'country-codes.csv')
 
-for fn in [geofencing_file,country_code_file,taxonomy_file]:
-    assert os.path.isfile(fn), 'Could not find file {}'.format(fn)
+for fn in [geofencing_file,country_code_file,taxonomy_file,classifier_labels_file]:
+    if fn is not None:
+        assert os.path.isfile(fn), 'Could not find file {}'.format(fn)
 
 us_state_codes = [
     'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
@@ -93,7 +111,7 @@ for taxon_five_token in allowed_taxa_five_token:
 
 # taxon_name = 'sciurus vulgaris'
 # taxonomy_info = taxonomy_handler.binomial_name_to_taxonomy_info[taxon_name]
-common_name = 'bear family'
+common_name = 'diprotodontia'
 taxonomy_info = taxonomy_handler.common_name_to_taxonomy_info[common_name]
 
 taxonomy_string_short = taxonomy_info_to_taxonomy_string(taxonomy_info)
@@ -167,8 +185,11 @@ for state_code in us_state_codes:
 
 #%% Generate an allow-list
 
-taxon = 'sciurus carolinensis'
+taxon = 'gulo gulo'
 # taxon = 'eastern fox squirrel'
+
+allow_countries = ['USA']
+allow_states = ['ID','MT']
 species_string = taxonomy_handler.species_string_to_canonical_species_string(taxon)
 taxonomy_info = taxonomy_handler.taxonomy_string_to_taxonomy_info[species_string]
 
@@ -178,9 +199,9 @@ if False:
     assert len(taxonomy_string_short.split(';')) == 5
 
 rows = taxonomy_handler.generate_csv_rows_for_species(species_string=species_string,
-                                                      allow_countries=['USA'],
+                                                      allow_countries=allow_countries,
                                                       block_countries=None,
-                                                      allow_states=['CA','OR','ID','MT','WA'],
+                                                      allow_states=allow_states,
                                                       block_states=None)
 
 # import clipboard; clipboard.copy('\n'.join(rows))
@@ -212,9 +233,9 @@ for s in rows:
 
 #%% Determine whether a species is allowed in a location
 
-taxon = 'peromyscus species'
-country = 'ITA'
-state = None
+taxon = 'gulo gulo'
+country = 'USA'
+state = 'MT'
 allowed = taxonomy_handler.species_allowed_in_country(taxon,country,state=state,return_status=False)
 taxonomy_info = taxonomy_handler.species_string_to_taxonomy_info(taxon)
 common_name = taxonomy_info['common_name']
@@ -392,32 +413,99 @@ common_name = taxonomy_info['common_name']
 print('{} ({}) in {} ({}): {}'.format(taxon,common_name,country,state,allowed))
 
 
+#%% Verify uniqueness and common names in the label file
+
+label_file = r"G:\temp\rc_20261122\labels_4.1.0_20261201_normalized.txt"
+
+with open(label_file,'r') as f:
+    lines = [s.strip() for s in f.readlines() if len(s.strip()) > 0]
+
+print('Read {} lines from {}'.format(len(lines),label_file))
+
+common_to_line = {}
+
+# s = lines[0]
+for s in lines:
+
+    tokens = s.split(';')
+    assert len(tokens) == 7
+    common = tokens[-1]
+
+    # Make sure all taxa have a common name
+    assert len(common) > 0
+
+    # Make sure that if the same common name appears twice, the entries
+    # are identical
+    if common in common_to_line:
+        assert common_to_line[common] == s
+    else:
+        common_to_line[common] = s
+
+
 #%% Geofence updates
 
 import os
 
 repo_root = os.path.expanduser('~/git/cameratrapai')
-script_file = os.path.join(repo_root,'speciesnet/scripts/build_geofence_release.py')
-geofence_base_file = os.path.join(repo_root,'data/geofence_base.json')
+geofence_base_files = [os.path.join(repo_root,'data/geofence_base.json'),os.path.join(repo_root,'data/geofence_base_additions_20261202.json')]
 geofence_fixes_file = os.path.join(repo_root,'data/geofence_fixes.csv')
-taxonomy_file = os.path.join(repo_root,'data/model_package/taxonomy_release.txt')
-model_category_list_file = os.path.join(repo_root,'data/model_package/always_crop_99710272_22x8_v12_epoch_00148.labels.txt')
-# output_file = os.path.join(repo_root,'data/model_package/geofence_release_updated.json')
-output_file = os.path.expanduser('~/models/speciesnet/crop/geofence_release.temporary.json')
 
-assert os.path.isfile(geofence_base_file)
+model_version = '4.1'
+
+assert model_version in ('4.0','4.1')
+
+if model_version == '4.0':
+
+    model_category_list_file = os.path.join(repo_root,'data/model_package/always_crop_99710272_22x8_v12_epoch_00148.labels.txt')
+    taxonomy_file = os.path.join(repo_root,'data/model_package/taxonomy_release.txt')
+    geofence_output_file = os.path.join(repo_root,'data/model_package/geofence_release.json')
+
+else:
+
+    model_category_list_file = r'c:\git\agentmorrisprivate\speciesnet-release-prep\labels_4.1.0_20261201_normalized.txt'
+    taxonomy_file = r'G:\temp\rc_20261122\updates\taxonomy_4.1.0_20261201.txt'
+    geofence_output_file = r'G:\temp\rc_20261122\updates\geofence_4.1.0_20261201.json'
+
+rebuild_taxonomy = True
+
+for geofence_base_file in geofence_base_files:
+    assert os.path.isfile(geofence_base_file)
+
+geofence_base_file_string = ','.join(['"' + s.replace('\\','/') + '"' for s in geofence_base_files])
+
 assert os.path.isfile(geofence_fixes_file)
 assert os.path.isfile(model_category_list_file)
-assert os.path.isfile(taxonomy_file)
-assert os.path.isfile(script_file)
 
-cmd = f'python "{script_file}" --base "{geofence_base_file}" --fixes "{geofence_fixes_file}"'
-cmd += f' --output "{output_file}" --trim "{model_category_list_file}"'
-cmd += f' --taxonomy "{taxonomy_file}"'
+cmd = 'python -m speciesnet.scripts.build_geofence_release'
+cmd += f' --base {geofence_base_file_string} --fixes "{geofence_fixes_file}"'
+cmd += f' --output "{geofence_output_file}" --labels_file "{model_category_list_file}"'
+cmd += f' --taxonomy_file "{taxonomy_file}"'
+
+if rebuild_taxonomy:
+    cmd += ' --rebuild_taxonomy_list'
+else:
+    assert os.path.isfile(taxonomy_file)
 
 cmd = cmd.replace('\\','/')
-print(cmd)
-# import clipboard; clipboard.copy(cmd)
+print(cmd); import clipboard; clipboard.copy(cmd)
+
+
+#%% Validate taxonomy file
+
+taxonomy_file = r'G:\temp\rc_20261122\updates\taxonomy_4.1.0_20261201.txt'
+
+with open(taxonomy_file,'r') as f:
+    lines = f.readlines()
+    lines = [s.strip() for s in lines if len(s.strip()) > 0]
+
+print('Read {} taxonomy lines'.format(len(lines)))
+
+for s in lines:
+    tokens = s.split(';')
+    assert len(tokens) == 7
+
+    # Everything should have a common name in the release taxonomy
+    assert len(tokens[-1]) > 0
 
 
 #%% Bulk geofence lookups

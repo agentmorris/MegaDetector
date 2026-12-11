@@ -57,17 +57,6 @@ E1
 !maintenance
 
 
-## Graceful handling of small images during tiling
-
-When running tiled inference, if either dimension of an image is smaller than the tiling size, that image fails.  This is OK, it's correctly recorded as an inference failure, but in most cases I would rather it fall back to a smaller tile size in that case.
-
-P2
-
-E0
-
-!feature
-
-
 ## Improve and clarify statistics in analyze_classification_results
 
 analyze_classification_results.py takes a somewhat lazy approach to statistics computation: it is correct in a world where no categories are parents of other categories, and where each image contains a single species.  The more difficult cases should be handled more carefully, probably with additional options to, e.g., give "partial credit" for higher-level predictions that aren't wrong.  At the very least, explanatory text should be added to the reports to describe how statistics are computed wrt taxonomic levels and multi-species images.
@@ -390,17 +379,6 @@ E3
 !feature
 
 
-## Add a batch_size argument to run_tiled_inference
-
-run_tiled_inference lacks the batch_size argument that run_detector_batch has; add it.
-
-P1
-
-E0
-
-!feature
-
-
 ## Clean up batch size and image size parameter handling
 
 Because batch size and image size could be modified between inference calls for YOLO models, these were historically passed as inference-time arguments.  For RF-DETR models, they need to be fixed at load time, which required passing them through via the detector_options argument.  This is fine, but it led to some code redundancy across process_video, run_detector, and run_detector_batch.  I'd like to clean this redundancy up.
@@ -549,17 +527,6 @@ P1
 E2
 
 !feature
-
-
-## Graceful handling of augmentation for MDv1000-cedar
-
-MDv1000-cedar does not support image augmentation.  It's not important to add it; the entire point of MDv1000-cedar is for compute-constrained scenarios.  Right now, though, it crashes unhelpfully.  Handle this more gracefully.
-
-P2
-
-E0
-
-!bug
 
 
 ## Document the "modern" preprocessing approach
@@ -770,28 +737,6 @@ E1
 !training
 
 
-## Argument validation in postprocess_batch_results
-
-postprocess_batch_results should at least notify the user, and probably error, when it’s run without one of (1) absolute paths, (2) ground truth, or (3) an image folder.  I don't think there's a sensible case where you would not want to specify one of those things.
-
-P3
-
-E0
-
-!maintenance
-
-
-## Add blurring to video rendering
-
-visualize_detector_output allows the caller to blur humans; add this functionality to visualize_video_output.
-
-P2
-
-E0
-
-!feature
-
-
 ## Revisit use_map_location on MPS devices in pytorch_detector
 
 In pytorch_detector, we load MD like this on non-Apple (i.e., non-MPS) devices:
@@ -877,21 +822,6 @@ E3
 !maintenance
 
 
-## Address module-level globals in run_detector_batch and run_detector
-
-The DEFAULT_DETECTOR_LABEL_MAP module-level global variable in run_detector_batch is used to pass custom class mappings around; this is sloppy.  write_results_to_file should receive optional an optional category map, rather than communicating this via a global variable.  A good test case is RF-DETR/CFD support, which currently loads classes in a sensible way (in load_model()), then stashes them in a global variable.
-
-Similarly, the USE_MODEL_NATIVE_CLASSES module-level global in run_detector is used to pass a custom option around; this is also sloppy.
-
-Fix both of these.
-
-P0
-
-E2
-
-!maintenance
-
-
 ## Modern preprocessing with image queue in notebook
 
 manage_local_batch contains a check indicating that preprocess_on_image_queue is incompatible with "modern" compatibility mode, look for:
@@ -972,30 +902,6 @@ P2
 E0
 
 !docs
-
-
-## Handle encoding more carefully in restrict_to_taxa_list
-
-Taxonomy mapping .csv files are read with pd.read_csv() in restrict_to_taxa_list().  These files often contain non-standard characters, and odd stuff can happen.  Probably best to require utf-8, document it as such, and do a one-time search over my library of mapping files to make sure they're all UTF-8.
-
-P1
-
-E0
-
-!feature
-
-
-## Improved exception handling in multiprocessing scenarios
-
-In some very esoteric scenarios, when multiprocessing is enabled, inference modules can hang.  This never happens in normal operation, it's quirky stuff like piping stdin in odd ways, calling things from certain IPython environments, etc.  And even in those scenarios, it still required unexpected stuff to happen.
-
-An agent-authored note for the next agent to look at regarding this issue is available [here](https://github.com/agentmorris/MegaDetector/blob/main/agent-notes/improved_exception_handling.md).
-
-P3
-
-E1
-
-!bug
 
 
 ## Avoid carrying original images around when they aren't necessary

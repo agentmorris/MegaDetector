@@ -13,6 +13,7 @@ import argparse
 import json
 import multiprocessing
 import os
+import queue
 import sys
 import time
 
@@ -665,7 +666,9 @@ def _crop_consumer_func(batch_queue: Queue,
             Items on this queue are either None (to indicate that a producer finished)
             or tuples formatted as (type,image,metadata).  [type] is a string (either
             "crop" or "failure"), [image] is a PreprocessedImage, and [metadata] is
-            a CropMetadata object.
+            a CropMetadata object.  If a producer fails with an exception, it puts a
+            failure marker on this queue (see run_detector_batch._run_loader_worker()), and
+            this function raises an exception.
         results_queue (Queue): queue to put classification results into
         classifier_model (str): classifier model identifier to load
         batch_size (int): batch size for inference
@@ -723,6 +726,11 @@ def _crop_consumer_func(batch_queue: Queue,
 
         # Pull an item from the queue
         item = batch_queue.get()
+
+        # Did a producer worker fail with an exception?  This will stop the consumer, and
+        # the main process will report the failure.
+        if run_detector_batch._is_worker_failure_marker(item):
+            raise RuntimeError(run_detector_batch._worker_failure_marker_to_string(item))
 
         # This indicates that a producer worker finished
         if item is None:
@@ -1202,46 +1210,140 @@ def _run_classification_step(detector_results_file: str,
         producer_classifier = None
         consumer_classifier = None
 
-    # Start producer workers
     producers = []
-    for i_worker in range(classifier_worker_threads):
-        p = WorkerClass(target=_crop_producer_func,
-                        args=(image_queue, batch_queue, classifier_model,
-                              detection_confidence_threshold, source_folder, i_worker,
-                              producer_classifier))
-        p.start()
-        producers.append(p)
+    consumer = None
+
+    def _find_worker_failure():
+        """
+        Returns a description of the problem if the consumer has stopped (it only stops
+        on its own after sending results), or if a producer process has exited with an error,
+        otherwise None.  We don't need to check producer threads; the only way a thread can
+        fail without taking down the whole process is with an exception, which
+        run_detector_batch._run_loader_worker() reports via the consumer.
+        """
+
+        if not consumer.is_alive():
+            return '{} stopped without sending results'.format(
+                run_detector_batch._describe_worker(consumer,'Classification consumer'))
+
+        failed_producers = [
+            run_detector_batch._describe_worker(p,'Classification producer {}'.format(i_worker)) \
+            for i_worker,p in enumerate(producers) \
+            if isinstance(p,Process) and (p.exitcode is not None) and (p.exitcode != 0)]
+        if len(failed_producers) > 0:
+            return 'Classification worker(s) failed: {}'.format('; '.join(failed_producers))
+
+        return None
+
+    # ...def _find_worker_failure(...)
+
+    def _get_results():
+        """
+        Waits for results from the consumer, raising an exception if the consumer reports a
+        failure, or if a worker stops unexpectedly.
+        """
+
+        results = run_detector_batch._get_with_liveness_check(results_queue,_find_worker_failure)
+        if run_detector_batch._is_worker_failure_marker(results):
+            raise RuntimeError(run_detector_batch._worker_failure_marker_to_string(results))
+        return results
+
+    def _put_image(image_data):
+        """
+        Puts an item on [image_queue], raising an exception if a worker stops unexpectedly
+        while we're waiting for space on the queue.
+        """
+
+        while True:
+            try:
+                image_queue.put(image_data,
+                                timeout=run_detector_batch.worker_liveness_check_interval)
+                return
+            except queue.Full:
+                failure = _find_worker_failure()
+                if failure is None:
+                    continue
+                # Before we're done sending images, the consumer only sends something if it
+                # failed with an exception; if it did, report that error, which is more
+                # informative than [failure].
+                try:
+                    item = results_queue.get(
+                        timeout=run_detector_batch.worker_failure_grace_period)
+                except queue.Empty:
+                    item = None
+                if run_detector_batch._is_worker_failure_marker(item):
+                    raise RuntimeError(
+                        run_detector_batch._worker_failure_marker_to_string(item))
+                raise RuntimeError(failure)
+
+    # ...def _put_image(...)
+
+    try:
+
+        ## Start producer workers
+
+        # run_detector_batch._run_loader_worker() reports exceptions in the producers to the
+        # consumer (via batch_queue), and exceptions in the consumer to this function (via
+        # results_queue).
+        for i_worker in range(classifier_worker_threads):
+            producer_args = (image_queue, batch_queue, classifier_model,
+                             detection_confidence_threshold, source_folder, i_worker,
+                             producer_classifier)
+            p = WorkerClass(target=run_detector_batch._run_loader_worker,
+                            args=(_crop_producer_func, batch_queue,
+                                  'Classification producer {}'.format(i_worker),
+                                  producer_args))
+            # Threads are daemon threads, so they don't prevent this process from exiting
+            # if we have to stop because of a failure.  Processes are not, so we can terminate
+            # them (see run_detector_batch._stop_producers()).
+            p.daemon = (worker_type == 'thread')
+            p.start()
+            producers.append(p)
 
 
-    ## Start consumer worker
+        ## Start consumer worker
 
-    consumer = WorkerClass(target=_crop_consumer_func,
-                           args=(batch_queue, results_queue, classifier_model,
-                                 classifier_batch_size, classifier_worker_threads,
-                                 enable_rollup, country, admin1_region, consumer_classifier,
-                                 rollup_target_confidence))
-    consumer.start()
+        consumer_args = (batch_queue, results_queue, classifier_model,
+                         classifier_batch_size, classifier_worker_threads,
+                         enable_rollup, country, admin1_region, consumer_classifier,
+                         rollup_target_confidence)
+        consumer = WorkerClass(target=run_detector_batch._run_loader_worker,
+                               args=(_crop_consumer_func, results_queue,
+                                     'Classification consumer', consumer_args))
+        consumer.daemon = (worker_type == 'thread')
+        consumer.start()
 
-    # This will block every time the queue reaches its maximum depth, so for
-    # very small jobs, this will not be a useful progress bar.
-    with tqdm(total=len(images),desc='Classification') as pbar:
-        for image_data in images:
-            image_queue.put(image_data)
-            pbar.update()
+        # This will block every time the queue reaches its maximum depth, so for
+        # very small jobs, this will not be a useful progress bar.
+        with tqdm(total=len(images),desc='Classification') as pbar:
+            for image_data in images:
+                _put_image(image_data)
+                pbar.update()
 
-    # Send sentinel signals to producers
-    for _ in range(classifier_worker_threads):
-        image_queue.put(None)
-
-    # Wait for all work to complete
-    image_queue.join()
-
-    print('Finished waiting for input queue')
+        # Send sentinel signals to producers
+        for _ in range(classifier_worker_threads):
+            _put_image(None)
 
 
-    ## Wait for results
+        ## Wait for results
 
-    classification_results = results_queue.get()
+        # The consumer only sends results after every producer has finished, so once we have
+        # results, all the work on [image_queue] is done.
+        classification_results = _get_results()
+
+        image_queue.join()
+
+        print('Finished waiting for input queue')
+
+    except BaseException:
+
+        # Stop the remaining workers, so we don't wait forever for workers that are blocked
+        # on a queue.
+        workers = producers + ([consumer] if consumer is not None else [])
+        run_detector_batch._stop_producers(workers,[image_queue,batch_queue,results_queue])
+        raise
+
+    # ...try/except
 
 
     ## Clean up processes
@@ -1458,8 +1560,8 @@ def run_md_and_speciesnet(options):
         elif options.overwrite_handling == 'error':
             raise ValueError('Output file {} exists, and overwrite_handling is "error"'.format(
                 options.output_file))
-        elif options.ovwrite_handling == 'skip':
-            print('Bypassing proecssing: output file {} exists, and overwrite_handling is "skip"'.format(
+        elif options.overwrite_handling == 'skip':
+            print('Bypassing processing: output file {} exists, and overwrite_handling is "skip"'.format(
                 options.output_file))
             return
 

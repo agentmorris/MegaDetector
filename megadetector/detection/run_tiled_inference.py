@@ -431,7 +431,8 @@ def run_tiled_inference(model_file,
                         verbose=False,
                         pool_type=None,
                         load_cached_tiles_if_available=False,
-                        create_tiles_only=False):
+                        create_tiles_only=False,
+                        batch_size=1):
     """
     Runs inference using [model_file] on the images in [image_folder], fist splitting each image up
     into tiles of size [tile_size_x] x [tile_size_y], writing those tiles to [tiling_folder],
@@ -492,6 +493,9 @@ def run_tiled_inference(model_file,
         load_cached_tiles_if_available (bool, optional): if we find tile information in the tiling
             folder from a previous call to this function, load tile information rather than re-tiling.
         create_tiles_only (bool, optional): return after creating tiles, before running inference
+        batch_size (int, optional): batch size for GPU inference; passed directly to
+            load_and_run_detector_batch, so CPU inference uses batch_size=1.  Only relevant if
+            yolo_inference_options is None.
 
     Returns:
         dict: MD-formatted results dictionary, identical to what's written to [output_file]
@@ -699,7 +703,8 @@ def run_tiled_inference(model_file,
                                                         preprocess_on_image_queue=preprocess_on_image_queue,
                                                         image_size=inference_size,
                                                         verbose_output=verbose,
-                                                        loader_workers=loader_workers)
+                                                        loader_workers=loader_workers,
+                                                        batch_size=batch_size)
 
         patch_level_output_file = path_join(tiling_folder,
                                                folder_name + '_' + job_guid + '_patch_level_results.json')
@@ -969,6 +974,11 @@ def main():
         type=int,
         default=default_loaders,
         help=('Number of workers to use for image loading and preprocessing (0 to disable)'))
+    parser.add_argument(
+        '--batch_size',
+        type=int,
+        default=1,
+        help='Batch size for GPU inference (default 1). CPU inference will ignore this and use batch_size=1.')
 
     # detector_options = parse_kvp_list(args.detector_options)
 
@@ -1012,7 +1022,8 @@ def main():
                         verbose=args.verbose,
                         n_patch_extraction_workers=args.n_patch_extraction_workers,
                         loader_workers=args.loader_workers,
-                        use_image_queue=use_image_queue)
+                        use_image_queue=use_image_queue,
+                        batch_size=args.batch_size)
 
 if __name__ == '__main__':
     main()
