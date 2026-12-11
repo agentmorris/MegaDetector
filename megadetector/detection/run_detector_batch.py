@@ -655,7 +655,7 @@ def _consumer_func(q,
         image = r[1]
 
         # This may be empty, if no metadata was requested, or if, e.g., we're
-        # procesing video.  But it will always be a dict.
+        # processing video.  But it will always be a dict.
         image_metadata = r[3]
 
         # Handle failed images immediately (don't batch them)
