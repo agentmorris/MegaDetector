@@ -159,11 +159,11 @@ E2
 !feature
 
 
-## Add classification support to compare_batch_results
+## Add multi-species support to compare_classification_results
 
-compare_batch_results supports comparing detections, but not species classifications.  Add support for species classification results.
+compare_classification_results (which visualizes differences between classification files) assigns a single label to every image, so it isn't very helpful in datasets where multi-species images are common.  The work item here is like 5% code, 95% figuring out the most effective way to represent a comparison when multiple species might be present.
 
-P1
+P2
 
 E2
 
