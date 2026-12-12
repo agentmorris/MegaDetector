@@ -1,10 +1,14 @@
+#%% Header
+
 """
 
 compare_classification_results.py
 
-Given two results files in MD (or SpeciesNet) format for the same images, both containing
-species classifications, and no ground truth, writes a static HTML report that helps answer
-"which of these two models (or two sets of options) works better on my data?".
+Given two results files in MD format for the same images, both containing
+species classifications (typically from two different classifiers), writes an HTML report
+comparing the two sets of classifications.  This module is intended to help answer
+the question "which of these two models works better on my data?" when ground truth
+is not available.
 
 The report includes:
 
@@ -36,6 +40,7 @@ import argparse
 
 from collections import defaultdict
 from multiprocessing.pool import ThreadPool
+from tqdm import tqdm
 
 from megadetector.utils.ct_utils import make_test_folder
 from megadetector.utils.ct_utils import write_json
@@ -46,7 +51,7 @@ from megadetector.detection.run_detector import get_typical_confidence_threshold
 from megadetector.visualization import visualization_utils as vis_utils
 
 # Labels that indicate "something is here" without naming it; a named class on any
-# detection takes priority over these
+# detection takes priority over these.
 generic_category_names = ['animal', 'blank', 'no cv result']
 
 css = """body{font-family:sans-serif;margin:2em}table{border-collapse:collapse;margin-bottom:2em}
@@ -88,19 +93,19 @@ class ClassificationComparisonOptions:
         self.results_file_b = None
 
         #: Folder where images live; filenames in both results files should be relative to
-        #: this folder (absolute filenames within this folder are also OK)
+        #: this folder (absolute filenames within this folder are also OK).
         self.image_folder = None
 
-        #: Folder to which we should write the report; must not already contain rendered images
+        #: Folder to which we should write the report
         self.output_folder = None
 
         ### Optional inputs
 
         #: Display name for A (e.g. a model name)
-        self.name_a = 'A'
+        self.name_a = 'Model A'
 
         #: Display name for B
-        self.name_b = 'B'
+        self.name_b = 'Model B'
 
         #: Ignore all detections below this confidence threshold (applies to both files).  If
         #: this is None, a typical threshold is selected based on the detector used for A.
@@ -125,11 +130,11 @@ class ClassificationComparisonOptions:
         #: Maximum number of images to render for each disagreement
         self.max_images_per_cell = 50
 
-        #: Number of classes to include in the confusion matrix
-        self.confusion_matrix_size = 15
+        #: Limit the confusion matrix to the N most common categories, or None to include all categories
+        self.max_confusion_matrix_size = None
 
         #: Width of rendered output images (-1 to preserve original size)
-        self.output_image_width = 700
+        self.output_image_width = 1000
 
         #: Random seed used to sample images to render
         self.random_seed = 0
@@ -443,8 +448,7 @@ def compare_classification_results(options):
 
     ## Write one page of sample images per disagreement
 
-    # Never mix in rendered images from a previous report
-    os.makedirs(os.path.join(options.output_folder, 'images'), exist_ok=False)
+    os.makedirs(os.path.join(options.output_folder, 'images'), exist_ok=True)
 
     fn_to_im_a = {_relative_filename(im['file'], options.image_folder): im
                   for im in results_a['images']}
@@ -462,6 +466,8 @@ def compare_classification_results(options):
     for i_cell, cell in enumerate(sorted_cells):
 
         label_a, label_b = cell
+
+        # Skip cells that represent agreement
         if label_a == label_b:
             continue
 
@@ -506,8 +512,9 @@ def compare_classification_results(options):
 
     # ...for each disagreement
 
+    print('Rendering {} images'.format(len(render_infos)))
     with ThreadPool(options.rendering_workers) as pool:
-        pool.map(_render_image, render_infos)
+        list(tqdm(pool.imap(_render_image, render_infos),total=len(render_infos)))
 
     ## Per-class agreement table
 
@@ -532,11 +539,24 @@ def compare_classification_results(options):
 
     class_rows = []
 
-    # Classes with the most images that change label come first
-    for c in sorted(set(classes) - set(same_images_classes),
-                    key=lambda c: (-(count_a[c] + count_b[c] - (2 * _n_both(c))), c)):
+    # For each class where A and B disagree, count the images that exactly one of the two
+    # models assigned to that class
+    class_to_n_disagreements = {}
+    for c in classes:
+        if c in same_images_classes:
+            continue
+        n_only_a = count_a[c] - _n_both(c)
+        n_only_b = count_b[c] - _n_both(c)
+        class_to_n_disagreements[c] = n_only_a + n_only_b
 
-        # The most common other label in B for images A calls [c], and vice versa
+    # Sort by the number of disagreements (descending), then alphabetically
+    classes_with_disagreements = sorted(class_to_n_disagreements.keys(),
+                                        key=lambda c: (-class_to_n_disagreements[c], c))
+
+    for c in classes_with_disagreements:
+
+        # The most common other label according to model B for images that model A calls [c],
+        # and vice-versa
         alt_b = max(((len(fns), cell[1]) for cell, fns in cells.items()
                      if (cell[0] == c) and (cell[1] != c)), default=None)
         alt_a = max(((len(fns), cell[0]) for cell, fns in cells.items()
@@ -556,10 +576,15 @@ def compare_classification_results(options):
 
     ## Confusion matrix
 
-    matrix_classes = classes[:options.confusion_matrix_size]
+    if options.max_confusion_matrix_size is None:
+        matrix_classes = classes
+    else:
+        matrix_classes = classes[:options.max_confusion_matrix_size]
+
     matrix_rows = []
 
     for label_a in matrix_classes:
+
         tds = []
         for label_b in matrix_classes:
             n = len(cells.get((label_a, label_b), []))
@@ -572,6 +597,8 @@ def compare_classification_results(options):
             text = str(n) if n > 0 else ''
             tds.append('<td{}>{}</td>'.format(style, _link((label_a, label_b), text)))
         matrix_rows.append('<tr><th>{}</th>{}</tr>'.format(html.escape(label_a), ''.join(tds)))
+
+    # ...for each class that will be included in the confusion matrix
 
     ## List of disagreements
 
@@ -597,21 +624,28 @@ def compare_classification_results(options):
     else:
         missing_note = ''
 
-    body = """<h1>Which of these two models works better on my data?</h1>
+    name_comparison_string = ''
+    if (name_a != 'A') or (name_b != 'B'):
+        name_comparison_string = ': {} vs. {}'.format(name_a,name_b)
+
+    top_classes_string = ''
+    if options.max_confusion_matrix_size is not None:
+        n_matrix = len(matrix_classes)
+        top_classes_string = f'(top {n_matrix} classes)'
+
+    body = """<h1>Classification comparison{name_comparison_string}</h1>
 <table class="ab"><tr><th>A</th><td>{name_a}</td><td>{file_a}{note_a}</td></tr>
 <tr><th>B</th><td>{name_b}</td><td>{file_b}{note_b}</td></tr></table>
-<p>{n_images} images, no ground truth{missing_note}.  A and B assign the same image-level label to
-<b>{n_agree}</b> ({pct_agree}).  Detection threshold {det_threshold}; classification thresholds
-{cls_threshold_a} (A) / {cls_threshold_b} (B).</p>
+<p>{n_images} images{missing_note}.  A and B assign the same image-level label to
+{n_agree} images ({pct_agree}).</p><p>Detection threshold: {det_threshold}<br/><br/>Classification thresholds:
+{cls_threshold_a} (A), {cls_threshold_b} (B).</p>
 <h2>Per-class agreement</h2>
-<p>Classes where A and B agree can be reviewed lightly; classes where they disagree are where the
-choice of model matters, so look at those images first.  Click on a column header to sort.</p>
+<p>Click on a column header to sort.</p>
 <table class="sort"><tr><th>class</th><th>A</th><th>B</th><th>both</th>
 <th>% of A's images where B agrees</th><th>% of B's images where A agrees</th>
 <th>where A says this, B most often says</th><th>where B says this, A most often says</th></tr>
 {class_rows}</table>
-<p><b>Same images in A and B ({n_same_classes} classes, {n_same_images} images):</b> {same_classes}</p>
-<h2>Confusion matrix (top {n_matrix} classes; rows A, columns B)</h2>
+<h2>Disagreement matrix {top_classes_string}(rows A, columns B)</h2>
 <table class="m"><tr><th></th>{matrix_header}</tr>
 {matrix_rows}</table>
 <h2>All disagreements</h2>
@@ -622,17 +656,16 @@ choice of model matters, so look at those images first.  Click on a column heade
         file_b=html.escape(os.path.basename(options.results_file_b)),
         note_a=_mapping_note(mappings_a, mapped_names_a),
         note_b=_mapping_note(mappings_b, mapped_names_b),
-        n_images=len(files), missing_note=missing_note,
-        n_agree=n_agree, pct_agree=_pct(n_agree, len(files)),
+        n_images=len(files),
+        name_comparison_string=name_comparison_string,
+        top_classes_string=top_classes_string,
+        missing_note=missing_note,
+        n_agree=n_agree,
+        pct_agree=_pct(n_agree, len(files)),
         det_threshold=detection_threshold,
         cls_threshold_a=options.classification_threshold_a,
         cls_threshold_b=options.classification_threshold_b,
         class_rows='\n'.join(class_rows),
-        n_same_classes=len(same_images_classes),
-        n_same_images=sum(count_a[c] for c in same_images_classes),
-        same_classes=html.escape(', '.join('{} ({})'.format(c, count_a[c])
-                                           for c in same_images_classes)),
-        n_matrix=len(matrix_classes),
         matrix_header=''.join('<th class="v">{}</th>'.format(html.escape(c))
                               for c in matrix_classes),
         matrix_rows='\n'.join(matrix_rows),
@@ -656,32 +689,14 @@ choice of model matters, so look at those images first.  Click on a column heade
 # ...def compare_classification_results(...)
 
 
-#%% Interactive driver
-
-if False:
-
-    #%%
-
-    options = ClassificationComparisonOptions()
-    options.results_file_a = '/home/user/tmp/speciesnet-public.json'
-    options.results_file_b = '/home/user/tmp/speciesnet-new.json'
-    options.image_folder = '/home/user/data/camera-traps'
-    options.output_folder = '/home/user/tmp/classification-comparison'
-    options.name_a = 'SpeciesNet (public)'
-    options.name_b = 'SpeciesNet (new)'
-
-    results = compare_classification_results(options)
-
-    from megadetector.utils.path_utils import open_file
-    open_file(results.html_output_file)
-
-
 #%% Command-line driver
 
 def main():
     """
     Command-line driver for compare_classification_results
     """
+
+    options = ClassificationComparisonOptions()
 
     parser = argparse.ArgumentParser(
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -690,11 +705,11 @@ def main():
 
     parser.add_argument(
         'results_file_a', type=str,
-        help='First results file (MD or SpeciesNet format), "A" in the report')
+        help='First results file (MD format), "A" in the report')
 
     parser.add_argument(
         'results_file_b', type=str,
-        help='Second results file (MD or SpeciesNet format), "B" in the report')
+        help='Second results file (MD format), "B" in the report')
 
     parser.add_argument(
         'image_folder', type=str,
@@ -705,24 +720,32 @@ def main():
         help='Folder for the HTML report')
 
     parser.add_argument(
-        '--name_a', type=str, default='A',
-        help='Display name for A')
+        '--name_a', type=str, default=options.name_a,
+        help='Display name for model A')
 
     parser.add_argument(
-        '--name_b', type=str, default='B',
-        help='Display name for B')
+        '--name_b', type=str, default=options.name_b,
+        help='Display name for model B')
 
     parser.add_argument(
-        '--detection_threshold', type=float, default=None,
-        help='Detection confidence threshold (auto-detected from A if not specified)')
+        '--max_confusion_matrix_size', type=str, default=options.max_confusion_matrix_size,
+        help='Maximum number of categories to include in the confusion matrix')
 
     parser.add_argument(
-        '--classification_threshold_a', type=float, default=0.5,
-        help='Classification confidence threshold for A')
+        '--detection_threshold', type=float, default=options.detection_threshold,
+        help='Detection confidence threshold (auto-detected from model A if not specified)')
 
     parser.add_argument(
-        '--classification_threshold_b', type=float, default=0.5,
-        help='Classification confidence threshold for B')
+        '--classification_threshold_a',
+        type=float,
+        default=options.classification_threshold_a,
+        help='Classification confidence threshold for model A')
+
+    parser.add_argument(
+        '--classification_threshold_b',
+        type=float,
+        default=options.classification_threshold_b,
+        help='Classification confidence threshold for model B')
 
     parser.add_argument(
         '--category_name_mappings_a', type=str, default=None,
@@ -733,11 +756,11 @@ def main():
         help='.csv file with columns input_name,output_name, used to rename B\'s labels')
 
     parser.add_argument(
-        '--max_images_per_cell', type=int, default=50,
+        '--max_images_per_cell', type=int, default=options.max_images_per_cell,
         help='Maximum number of images to render for each disagreement')
 
     parser.add_argument(
-        '--output_image_width', type=int, default=700,
+        '--output_image_width', type=int, default=options.output_image_width,
         help='Width of rendered output images (-1 for original size)')
 
     if len(sys.argv[1:]) == 0:
@@ -746,7 +769,6 @@ def main():
 
     args = parser.parse_args()
 
-    options = ClassificationComparisonOptions()
     options.results_file_a = args.results_file_a
     options.results_file_b = args.results_file_b
     options.image_folder = args.image_folder

@@ -659,7 +659,7 @@ def flatten_path(pathname,separator_chars=SEPARATOR_CHARS,separator_char_replace
     r"""
     Removes non-ASCII and other invalid path characters (on any reasonable
     OS) from a path, then trims to a maximum length. Replaces all valid
-    separators with [separator_char_replacement.]
+    separators with [separator_char_replacement].
 
     Args:
         pathname (str): path name to flatten

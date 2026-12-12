@@ -94,6 +94,22 @@ postprocessing.compare\_batch\_results module
    :prog: compare_batch_results
    :no_default_values:
 
+postprocessing.compare\_classification\_results module
+------------------------------------------------------
+
+.. automodule:: megadetector.postprocessing.compare_classification_results
+   :members:
+   :undoc-members:
+   :show-inheritance:
+   :exclude-members: main
+
+.. sphinx_argparse_cli::
+   :module: megadetector.postprocessing.compare_classification_results
+   :func: main
+   :hook:
+   :prog: compare_classification_results
+   :no_default_values:
+
 postprocessing.validate\_batch\_results module
 ----------------------------------------------
 

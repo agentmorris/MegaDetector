@@ -125,7 +125,7 @@ class ClassificationAnalysisOptions:
         #: html_output_dir is not None.
         self.max_images_per_sequence = 10
 
-        #: Random seed to be used if image sampling is necessary
+        #: Random seed to use if image sampling is necessary
         self.random_seed = 0
 
         #: Confidence threshold to apply to classification (not detection) results
@@ -2373,6 +2373,8 @@ def main():
         description='Analyze classification results against ground truth, '
                     'computing precision/recall/F1 and generating an HTML report.')
 
+    options = ClassificationAnalysisOptions()
+
     parser.add_argument(
         'results_file', type=str,
         help='MD-formatted results file (.json)')
@@ -2394,24 +2396,31 @@ def main():
         help='Detection confidence threshold (auto-detected if not specified)')
 
     parser.add_argument(
-        '--classification_confidence_threshold', type=float, default=0.5,
+        '--classification_confidence_threshold',
+        type=float,
+        default=options.classification_confidence_threshold,
         help='Classification confidence threshold')
 
     parser.add_argument(
-        '--max_total_images', type=int, default=8000,
+        '--max_total_images',
+        type=int,
+        default=options.max_total_images,
         help='Maximum total number of images to render')
 
     parser.add_argument(
-        '--max_images_per_cell', type=int, default=50,
+        '--max_images_per_cell',
+        type=int,
+        default=options.max_images_per_cell,
         help='Maximum number of images per confusion matrix cell')
 
     parser.add_argument(
-        '--max_images_per_sequence', type=int, default=10,
-        help='For sequence-level analyses, maximum number of images to show per sampled sequence '
-             '(--max_total_images and --max_images_per_cell count sequences in this case)')
+        '--max_images_per_sequence',
+        type=int,
+        default=options.max_images_per_sequence,
+        help='For sequence-level analyses, maximum number of images to show per sampled sequence')
 
     parser.add_argument(
-        '--random_seed', type=int, default=0,
+        '--random_seed', type=int, default=options.random_seed,
         help='Random seed for image sampling')
 
     parser.add_argument(
@@ -2419,7 +2428,7 @@ def main():
         help='Perform analysis at the sequence level instead of image level')
 
     parser.add_argument(
-        '--rendering_workers', type=int, default=10,
+        '--rendering_workers', type=int, default=options.rendering_workers,
         help='Number of workers for image rendering')
 
     parser.add_argument(
@@ -2428,11 +2437,13 @@ def main():
         help='Type of worker pool for rendering')
 
     parser.add_argument(
-        '--output_image_width', type=int, default=1000,
+        '--output_image_width', type=int, default=options.output_image_width,
         help='Width of rendered output images (-1 for original size)')
 
     parser.add_argument(
-        '--n_mispredictions_for_table', type=int, default=3,
+        '--n_mispredictions_for_table',
+        type=int,
+        default=options.n_mispredictions_for_table,
         help='Number of top misprediction categories to show in the per-category table')
 
     parser.add_argument(
@@ -2452,7 +2463,9 @@ def main():
         help='Include rows/columns in the confusion matrix that are entirely empty')
 
     parser.add_argument(
-        '--n_below_threshold_classifications_to_display', type=int, default=3,
+        '--n_below_threshold_classifications_to_display',
+        type=int,
+        default=options.n_below_threshold_classifications_to_display,
         help='For images treated as below-threshold (no above-threshold classification), '
              'show up to this many of the actual below-threshold classifications in '
              'rendered example captions (0 to disable)')
@@ -2463,7 +2476,6 @@ def main():
 
     args = parser.parse_args()
 
-    options = ClassificationAnalysisOptions()
     options.results_file = args.results_file
     options.gt_file = args.gt_file
     options.image_base_dir = args.image_base_dir
