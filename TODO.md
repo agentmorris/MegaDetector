@@ -570,11 +570,9 @@ I'm treating all of the following as a single work item, because they're easier 
 
 * run_md_and_speciesnet does not currently have the same checkpointing support that run_detector_batch has.  The core functionality is there for the detection step, because it's built in to run_detector_batch, but this needs to be exposed to the CLI.  Equivalent functionality needs to be added for the classification step. (P0)
 * Add other options from run_detector_batch (e.g. image_size, augment, detector options).  No new functionality needs to be added, these can just be passed through to run_detector_batch. (P0)
-* GPU utilization is not where I would like it to be during the classification step, though I have not compared it to run_model.  See whether GPU utilization goes up if I disable geofencing/rollup; if it does, push those back to the main process (which is currently just sitting idle) rather than the consumer process. (P0)
-* multiprocessing is supported via run_speciesnet_and_md for images, but not yet for videos.  All the relevant functionality is already present in process_video.py. (P0)
-* Run one-time testing of run_md_and_speciesnet against run_model. (P0)
+* See whether GPU utilization goes up if I disable geofencing/rollup; if it does, push those back to the main process (which is currently just sitting idle) rather than the consumer process. (P0)
+* Consider switching the default worker type for run_md_and_speciesnet from threads to processes.  This speeds things up, but has some memory implications.
 * Add permanent tests for run_md_and_speciesnet. (P0)
-
 * run_speciesnet_and_md does not currently incorporate sequence-/image-level classification smoothing.  Add this.  The core functionality already exists, it just needs to be added to run_md_and_speciesnet. (P1)
 * Add support for custom taxonomy lists.  The core functionality already exists, it just needs to be added to run_md_and_speciesnet. (P1)
 
@@ -665,6 +663,17 @@ P3
 E1
 
 !feature
+
+
+## Consider changing the default loader workers from threads to processes in run_detector_batch and process_video
+
+Currently load_and_run_detector_batch has a default argument "use_threads_for_queue=True", and process_video has an option use_threads_for_queue = True.  Setting both of these to false speeds things up a bit, at the cost of some risk to some call types (without a __main__ guard) on Windows/Mac.  The current options are the safest.  Consider whether it's worth making the default False (processes rather than threads).  CLIs are not impacted, they have their own defaults.
+
+P2
+
+E2
+
+!performance
 
 
 ## Standardize multiprocessing parameters

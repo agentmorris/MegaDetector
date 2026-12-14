@@ -681,10 +681,10 @@ for i_task,task in enumerate(task_info):
             checkpoint_path_string = '--checkpoint_path "{}"'.format(checkpoint_filename)
 
         use_image_queue_string = ''
-        if (use_image_queue):
-            use_image_queue_string = '--use_image_queue'
-            if preprocess_on_image_queue:
-                use_image_queue_string += ' --preprocess_on_image_queue'
+        if (not use_image_queue):
+            use_image_queue_string = '--no_use_image_queue'
+            if (not preprocess_on_image_queue):
+                use_image_queue_string += ' --no_preprocess_on_image_queue'
             if image_queue_loader_workers is not None:
                 use_image_queue_string += ' --loader_workers {}'.format(image_queue_loader_workers)
 

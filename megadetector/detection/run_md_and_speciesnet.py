@@ -306,48 +306,92 @@ def _process_image_detections(file_path: str,
                          failure_metadata))
         return
 
-    # Process each detection above threshold
-    #
     # detection_index needs to index into the original list of detections
     # (this is how classification results will be associated with detections
-    # later), so iterate over "detections" here, rather than
+    # later), so enumerate "detections" here, rather than
     # "detections_above_threshold".
-    for detection_index, detection in enumerate(detections):
+    indexed_detections = [(detection_index, detection) for detection_index, detection
+                          in enumerate(detections)
+                          if detection['conf'] >= detection_confidence_threshold]
 
-        conf = detection['conf']
-        if conf < detection_confidence_threshold:
-            continue
+    _preprocess_and_queue_crops(file_path, image, indexed_detections, classifier, batch_queue)
+
+# ...def _process_image_detections(...)
+
+
+def _preprocess_and_queue_crops(file_path, image, indexed_detections, classifier, batch_queue):
+    """
+    Preprocess all the crops from one image (or video frame) and send them to the
+    consumer.
+
+    SpeciesNetClassifier.preprocess() converts the whole image to float before
+    cropping, so it's much faster to call it once per image with all the boxes
+    than once per box; the crops are identical either way.  If the single call fails,
+    or returns an unexpected number of crops (e.g. for a classifier that doesn't
+    crop), falls back to one call per box, so failures are still reported per
+    detection.
+
+    Args:
+        file_path (str): relative path to the image (or video) file
+        image (PIL.Image.Image): the loaded image (or frame)
+        indexed_detections (list): list of (detection_index, detection) tuples
+        classifier (SpeciesNetClassifier): classifier instance for preprocessing
+        batch_queue (Queue): queue to send crops to
+    """
+
+    if len(indexed_detections) == 0:
+        return
+
+    original_width, original_height = image.size
+
+    for _, detection in indexed_detections:
+        assert len(detection['bbox']) == 4
+
+    # Convert normalized boxes to BBox objects for SpeciesNet
+    speciesnet_bboxes = [BBox(xmin=d['bbox'][0],
+                              ymin=d['bbox'][1],
+                              width=d['bbox'][2],
+                              height=d['bbox'][3]) for _, d in indexed_detections]
+
+    preprocessed_crops = None
+    if len(indexed_detections) > 1:
+        try:
+            preprocessed_crops = classifier.preprocess(image,
+                                                       bboxes=speciesnet_bboxes,
+                                                       resize=True)
+            if (preprocessed_crops is not None) and \
+               (len(preprocessed_crops) != len(indexed_detections)):
+                preprocessed_crops = None
+        except Exception:
+            # Fall back to one call per box, which will report per-detection failures
+            preprocessed_crops = None
+
+    for i_detection, (detection_index, detection) in enumerate(indexed_detections):
 
         bbox = detection['bbox']
-        assert len(bbox) == 4
 
-        # Convert normalized bbox to BBox object for SpeciesNet
-        speciesnet_bbox = BBox(
-            xmin=bbox[0],
-            ymin=bbox[1],
-            width=bbox[2],
-            height=bbox[3]
+        metadata = CropMetadata(
+            image_file=file_path,
+            detection_index=detection_index,
+            bbox=bbox,
+            original_width=original_width,
+            original_height=original_height
         )
 
-        # Preprocess the crop
         try:
 
-            preprocessed_crop = classifier.preprocess(
-                image,
-                bboxes=[speciesnet_bbox],
-                resize=True
-            )
-
-            if preprocessed_crop is not None:
-
-                metadata = CropMetadata(
-                    image_file=file_path,
-                    detection_index=detection_index,
-                    bbox=bbox,
-                    original_width=original_width,
-                    original_height=original_height
+            if preprocessed_crops is not None:
+                # Each crop is sent as a single-element list, which is what
+                # preprocess() returns for a single box
+                preprocessed_crop = [preprocessed_crops[i_detection]]
+            else:
+                preprocessed_crop = classifier.preprocess(
+                    image,
+                    bboxes=[speciesnet_bboxes[i_detection]],
+                    resize=True
                 )
 
+            if preprocessed_crop is not None:
                 # Send individual crop to the consumer
                 batch_queue.put(('crop', preprocessed_crop, metadata))
 
@@ -357,22 +401,15 @@ def _process_image_detections(file_path: str,
                 file_path, detection_index, str(e)))
 
             # Send failure information to consumer
-            failure_metadata = CropMetadata(
-                image_file=file_path,
-                detection_index=detection_index,
-                bbox=bbox,
-                original_width=original_width,
-                original_height=original_height
-            )
             batch_queue.put(('failure',
                              'Failed to preprocess crop: {}'.format(str(e)),
-                             failure_metadata))
+                             metadata))
 
         # ...try/except
 
     # ...for each detection in this image
 
-# ...def _process_image_detections(...)
+# ...def _preprocess_and_queue_crops(...)
 
 
 def _process_video_detections(file_path: str,
@@ -446,63 +483,11 @@ def _process_video_detections(file_path: str,
         if frame_array.dtype != 'uint8':
             frame_array = (frame_array * 255).astype('uint8')
         frame_image = Image.fromarray(frame_array)
-        original_width, original_height = frame_image.size
 
-        # Process each detection in this frame
-        for detection_index, detection in frame_to_detections[frame_number]:
-
-            bbox = detection['bbox']
-            assert len(bbox) == 4
-
-            # Convert normalized bbox to BBox object for SpeciesNet
-            speciesnet_bbox = BBox(
-                xmin=bbox[0],
-                ymin=bbox[1],
-                width=bbox[2],
-                height=bbox[3]
-            )
-
-            # Preprocess the crop
-            try:
-
-                preprocessed_crop = classifier.preprocess(
-                    frame_image,
-                    bboxes=[speciesnet_bbox],
-                    resize=True
-                )
-
-                if preprocessed_crop is not None:
-                    metadata = CropMetadata(
-                        image_file=file_path,
-                        detection_index=detection_index,
-                        bbox=bbox,
-                        original_width=original_width,
-                        original_height=original_height
-                    )
-
-                    # Send individual crop immediately to consumer
-                    batch_queue.put(('crop', preprocessed_crop, metadata))
-
-            except Exception as e:
-
-                print('Warning: failed to preprocess crop from {}, detection {}: {}'.format(
-                    file_path, detection_index, str(e)))
-
-                # Send failure information to consumer
-                failure_metadata = CropMetadata(
-                    image_file=file_path,
-                    detection_index=detection_index,
-                    bbox=bbox,
-                    original_width=original_width,
-                    original_height=original_height
-                )
-                batch_queue.put(('failure',
-                                 'Failed to preprocess crop: {}'.format(str(e)),
-                                 failure_metadata))
-
-            # ...try/except
-
-        # ...for each detection
+        # Preprocess all the crops in this frame and send them to the consumer
+        _preprocess_and_queue_crops(file_path, frame_image,
+                                    frame_to_detections[frame_number],
+                                    classifier, batch_queue)
 
     # ...def frame_callback(...)
 
@@ -1070,6 +1055,10 @@ def _run_detection_step(source_folder: str,
         video_options.time_sample = time_sample
         video_options.recursive = True
         video_options.batch_size = detector_batch_size
+        video_options.use_image_queue = True
+        video_options.preprocess_on_image_queue = True
+        video_options.use_threads_for_queue = (worker_type == 'thread')
+        video_options.loader_workers = detector_worker_threads
 
         # Process videos
         process_videos(video_options)
@@ -1170,10 +1159,13 @@ def _run_classification_step(detector_results_file: str,
 
     # ...if we need to force a model download
 
-    # Set multiprocessing start method to 'spawn' for CUDA compatibility
+    # Set multiprocessing start method to 'spawn' for CUDA compatibility; we restore the
+    # original start method when we're done starting workers (see the "finally" clause below).
+    original_start_method = None
     if worker_type == 'process':
-        original_start_method = multiprocessing.get_start_method()
-        if original_start_method != 'spawn':
+        current_start_method = multiprocessing.get_start_method()
+        if current_start_method != 'spawn':
+            original_start_method = current_start_method
             multiprocessing.set_start_method('spawn', force=True)
             print('Set multiprocessing start method to spawn (was {})'.format(
                 original_start_method))
@@ -1343,7 +1335,13 @@ def _run_classification_step(detector_results_file: str,
         run_detector_batch._stop_producers(workers,[image_queue,batch_queue,results_queue])
         raise
 
-    # ...try/except
+    finally:
+
+        # Don't change the start method for the rest of the caller's session
+        if original_start_method is not None:
+            multiprocessing.set_start_method(original_start_method, force=True)
+
+    # ...try/except/finally
 
 
     ## Clean up processes
@@ -1677,7 +1675,15 @@ def main():
     parser.add_argument('--loader_workers',
                         type=int,
                         default=DEFAULT_LOADER_WORKERS,
-                        help='Number of worker threads for preprocessing')
+                        help='Number of workers for image loading and preprocessing ' + \
+                             '(default {})'.format(DEFAULT_LOADER_WORKERS))
+    parser.add_argument('--worker_type',
+                        choices=['threads','processes'],
+                        default=DEFAULT_WORKER_TYPE + 's',
+                        help='Use threads or processes for image loading and preprocessing ' + \
+                             '(default {}s).  Processes are faster for large images, but use '.format(
+                                 DEFAULT_WORKER_TYPE) + \
+                             'considerably more memory.')
     parser.add_argument('--detection_confidence_threshold_for_classification',
                         type=float,
                         default=DEFAULT_DETECTION_CONFIDENCE_THRESHOLD_FOR_CLASSIFICATION,
@@ -1743,6 +1749,9 @@ def main():
         parser.exit()
 
     args = parser.parse_args()
+
+    # The CLI uses plural worker type names; the options object uses singular names
+    args.worker_type = {'threads':'thread','processes':'process'}[args.worker_type]
 
     options = RunMDSpeciesNetOptions()
     args_to_object(args,options)
