@@ -152,8 +152,6 @@ The command:
 <env-python> -m megadetector.detection.run_detector_batch MDV5A "<image_folder>" "<output.json>" \
   --recursive \
   --output_relative_filenames \
-  --use_image_queue \
-  --preprocess_on_image_queue \
   --use_threads_for_queue
 ```
 
@@ -163,7 +161,7 @@ The command:
   - If the user asked for a `.json` file, use the filename they gave you; if they gave only a folder, put it there under a sensible default name like `md_results.json` (and confirm the name/location).
   - If the user asked for a `.csv` file, put the `.json` in the same folder as the `.csv`, and keep it (don't delete it).
   - If the user asked for folder separation, put the `.json` in the destination folder, and keep it there after separating (don't delete it). A reasonable default name is `md_results.json`.
-- Always pass `--recursive`, `--output_relative_filenames`, `--use_image_queue`, `--preprocess_on_image_queue`, and `--use_threads_for_queue` unless the user specifically indicates otherwise. Relative filenames are almost always correct, and folder separation *requires* them.
+- Always pass `--recursive`, `--output_relative_filenames`, and `--use_threads_for_queue` unless the user specifically indicates otherwise. (The image queue and preprocessing on the queue are on by default; older instructions may also pass `--use_image_queue` and `--preprocess_on_image_queue`, which are now deprecated no-ops.) Relative filenames are almost always correct, and folder separation *requires* them.
 
 **Checkpointing.** For anything that will run more than a few minutes, add `--checkpoint_frequency 10000` (writes progress every 10,000 images). There's essentially no downside — writing checkpoints is fast. If the job is interrupted (crash, reboot, closed window), resume it by re-running the *exact same command* with `--resume_from_checkpoint auto` added; you'll see something like "Restored N entries from the checkpoint".
 

@@ -23,7 +23,7 @@ from tqdm import tqdm
 from megadetector.detection import run_detector
 from megadetector.detection import run_detector_batch
 from megadetector.utils.ct_utils import args_to_object
-from megadetector.utils.ct_utils import dict_to_kvp_list, parse_kvp_list
+from megadetector.utils.ct_utils import dict_to_kvp_list, parse_kvp_list, parse_bool_string
 from megadetector.utils.ct_utils import split_list_into_n_chunks
 from megadetector.detection.video_utils import _filename_to_frame_number
 from megadetector.detection.video_utils import find_videos
@@ -96,18 +96,23 @@ class ProcessVideoOptions:
         #: Detector-specific options
         self.detector_options = None
 
+        #: Use half-precision (fp16) inference; faster on most GPUs, but results differ slightly
+        #: from full-precision inference.  Only supported for YOLOv5-based models on CUDA devices,
+        #: ignored otherwise.  Equivalent to setting detector_options['fp16'] to True.
+        self.fp16 = False
+
         #: Force downloading the model file if a named model (e.g. "MDV5A") is supplied,
         #: even if the local file already exists (typically to overwrite a corrupted
         #: model file)
         self.force_model_download = False
 
-        #: Decode frames on a pool of workers, which may help keep your GPU busy.  Each worker
+        #: Decode frames on a pool of workers, which helps keep your GPU busy.  Each worker
         #: decodes whole videos.
-        self.use_image_queue = False
+        self.use_image_queue = run_detector_batch.default_use_image_queue
 
         #: Use threads (rather than processes) for the frame decoding workers; only relevant
         #: if [use_image_queue] is True.
-        self.use_threads_for_queue = False
+        self.use_threads_for_queue = True
 
         #: Number of frame decoding workers; only relevant if [use_image_queue] is True.  This
         #: is reduced to the number of videos if there are fewer videos than workers.
@@ -390,15 +395,7 @@ def _run_detector_on_videos_with_queue(video_folder,
             producer = Process(target=run_detector_batch._run_loader_worker,args=worker_args)
         producers.append(producer)
 
-    for producer in producers:
-        # We launch workers with daemon=True if we are using threads, so they don't prevent
-        # the main process from exiting.  If we are using processes, we can clean up immediately
-        # if the main process has an error, as long as daemon=False, so we set daemon=False if
-        # we're using processes.
-        #
-        # Also see _stop_producers().
-        producer.daemon = use_threads_for_queue
-        producer.start()
+    run_detector_batch._start_producers(producers,use_threads_for_queue)
 
     ## Keep track of which videos are finished
 
@@ -866,6 +863,12 @@ def process_videos(options):
     else:
         detector_options = deepcopy(detector_options)
 
+    if options.fp16:
+        if ('fp16' in detector_options) and (not parse_bool_string(detector_options['fp16'])):
+            raise ValueError('fp16 is incompatible with detector option fp16={}'.format(
+                detector_options['fp16']))
+        detector_options['fp16'] = True
+
     batch_size = options.batch_size
 
     # Batching only helps on a GPU, so we reduce the batch size to 1 if batch inference is
@@ -1042,14 +1045,16 @@ def options_to_command(options):
         cmd += ' --verbose'
     if options.detector_options is not None and len(options.detector_options) > 0:
         cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
-    if options.use_image_queue:
-        cmd += ' --use_image_queue'
+    if options.fp16:
+        cmd += ' --fp16'
+    if not options.use_image_queue:
+        cmd += ' --no_use_image_queue'
     if options.use_threads_for_queue:
         cmd += ' --use_threads_for_queue'
     if options.loader_workers != run_detector_batch.default_loaders:
         cmd += ' --loader_workers ' + str(options.loader_workers)
-    if options.preprocess_on_image_queue:
-        cmd += ' --preprocess_on_image_queue'
+    if not options.preprocess_on_image_queue:
+        cmd += ' --no_preprocess_on_image_queue'
     if (options.checkpoint_frequency is not None) and (options.checkpoint_frequency != -1):
         cmd += ' --checkpoint_frequency ' + str(options.checkpoint_frequency)
     if options.checkpoint_path is not None:
@@ -1194,27 +1199,50 @@ def main(): # noqa
               'local file already exists (typically to overwrite a corrupted model file).'))
 
     parser.add_argument(
-        '--use_image_queue',
+        '--fp16',
         action='store_true',
-        help='Decode frames on a worker pool, may help keep your GPU busy.')
+        help='Use half-precision (fp16) inference; faster on most GPUs, but results differ ' + \
+             'slightly from full-precision inference.  Only supported for YOLOv5-based models on ' + \
+             'CUDA devices, ignored otherwise.')
 
     parser.add_argument(
-        '--preprocess_on_image_queue',
+        '--no_use_image_queue',
         action='store_true',
-        help='Whether to do frame resizing on the worker pool (PyTorch detectors only); only relevant ' + \
-             'if --use_image_queue is set')
+        help='Disable the worker pool (by default, frames are decoded on a pool of workers, ' + \
+             'which helps keep your GPU busy)')
+
+    parser.add_argument(
+        '--no_preprocess_on_image_queue',
+        action='store_true',
+        help='Only decode frames on the worker pool, rather than decoding and preprocessing them ' + \
+             '(by default, frames are decoded and preprocessed on the worker pool)')
 
     parser.add_argument(
         '--use_threads_for_queue',
         action='store_true',
-        help='Use threads (rather than processes) for the worker pool; only relevant if --use_image_queue is set')
+        help='Use threads (rather than processes) for the worker pool')
 
     parser.add_argument(
         '--loader_workers',
         type=int,
         default=default_options.loader_workers,
-        help='Number of frame decoding workers to use; only relevant when --use_image_queue ' + \
+        help='Number of frame decoding workers to use; ignored if --no_use_image_queue ' + \
             'is set (default {})'.format(default_options.loader_workers))
+
+    # This argument is deprecated: the worker pool is now enabled by default (see
+    # --no_use_image_queue), so this is a no-op, retained so existing command lines still work.
+    parser.add_argument(
+        '--use_image_queue',
+        action='store_true',
+        help=argparse.SUPPRESS)
+
+    # This argument is deprecated: preprocessing on the worker pool is now enabled by default (see
+    # --no_preprocess_on_image_queue), so this is a no-op, retained so existing command lines still
+    # work.
+    parser.add_argument(
+        '--preprocess_on_image_queue',
+        action='store_true',
+        help=argparse.SUPPRESS)
 
     parser.add_argument(
         '--checkpoint_frequency',
@@ -1251,6 +1279,19 @@ def main(): # noqa
         parser.exit()
 
     args = parser.parse_args()
+
+    # --use_image_queue and --preprocess_on_image_queue are deprecated (they are now the
+    # defaults), but they can't be combined with the options that disable them
+    if args.use_image_queue and args.no_use_image_queue:
+        raise ValueError('--use_image_queue and --no_use_image_queue are incompatible')
+    if args.preprocess_on_image_queue and args.no_preprocess_on_image_queue:
+        raise ValueError('--preprocess_on_image_queue and --no_preprocess_on_image_queue are incompatible')
+
+    args.use_image_queue = (not args.no_use_image_queue)
+    args.preprocess_on_image_queue = (not args.no_preprocess_on_image_queue)
+    del args.no_use_image_queue
+    del args.no_preprocess_on_image_queue
+
     options = ProcessVideoOptions()
     args_to_object(args,options)
 

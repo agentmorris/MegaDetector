@@ -760,12 +760,15 @@ class PTDetector:
 
         # Parse options specific to this detector family
         force_cpu = False
+        fp16 = False
         compatibility_mode = default_compatibility_mode
 
         if detector_options is not None:
 
             if 'force_cpu' in detector_options:
                 force_cpu = parse_bool_string(detector_options['force_cpu'])
+            if ('fp16' in detector_options) and (detector_options['fp16'] is not None):
+                fp16 = parse_bool_string(detector_options['fp16'])
             if 'compatibility_mode' in detector_options:
                 if detector_options['compatibility_mode'] is None:
                     compatibility_mode = default_compatibility_mode
@@ -846,7 +849,9 @@ class PTDetector:
 
         print('Using model stride: {}'.format(self.letterbox_stride))
 
-        #: Use half-precision inference... fixed by the model, generally don't mess with this
+        #: Use half-precision (fp16) inference; set via detector_options['fp16'], only
+        #: supported on CUDA devices.  Faster on most GPUs, but results differ slightly from
+        #: fp32 inference.
         self.half_precision = False
 
         if preprocess_only:
@@ -917,6 +922,15 @@ class PTDetector:
             if verbose:
                 print('Sending model to GPU')
             self.model.to(self.device)
+
+        if fp16:
+            if torch.device(self.device).type == 'cuda':
+                print('Using half-precision (fp16) inference')
+                self.model.half()
+                self.half_precision = True
+            else:
+                print('Warning: half-precision (fp16) inference is only supported on CUDA ' + \
+                      'devices, using full precision on device {}'.format(str(self.device).lower()))
 
 
     @staticmethod
@@ -1321,6 +1335,11 @@ class PTDetector:
 
         # Run the model on the batch
         pred = self.model(batch_tensor, augment=augment)[0]
+
+        # Do NMS and coordinate scaling in full precision
+        if self.half_precision:
+            pred = pred.float()
+
         if 'privateuseone' in str(self.device):
             pred = pred.cpu()
 
