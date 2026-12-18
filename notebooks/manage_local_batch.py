@@ -423,7 +423,20 @@ if custom_taxa_list is not None:
         'Could not find custom taxa file {}'.format(custom_taxa_list)
     assert custom_taxa_stage in ('before_smoothing','after_smoothing')
 
-    # First try loading the SpeciesNet taxonomy from the public model package
+    # First check whether there's a taxonomy file in the model folder
+    if taxonomy_file is None:
+
+        if os.path.isdir(speciesnet_model_file):
+            try:
+                model_info = None
+                with open(os.path.join(speciesnet_model_file,'info.json'),'r') as f:
+                    model_info = json.load(f)
+                taxonomy_file = os.path.join(speciesnet_model_file,model_info['taxonomy'])
+                assert os.path.isfile(taxonomy_file)
+            except:
+                print('Error loading SpeciesNet model info')
+
+    # Next try loading the SpeciesNet taxonomy from the public model package
     if taxonomy_file is None:
 
         try:
