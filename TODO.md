@@ -105,17 +105,6 @@ E0
 !maintenance
 
 
-## Save progress in push_results_to_wi
-
-The push_results_to_wi notebook (not in the public repo, but spiritually part of the MD/SN workflow) does not support saving progress during result uploads.  This is a problem for large jobs.  Add support for saving/loading intermediate results, including saving the list of failed uploads that need retrying.
-
-P3
-
-E2
-
-!feature
-
-
 ## Support video in postprocessing
 
 postprocess_batch_results currently has no support for video.  When run on a .json file that points to videos, extract frames in a sensible way to generate previews.
