@@ -326,10 +326,6 @@ classifier_batch_size = 128
 # Text file containing binomial names and common names of allowed taxa
 custom_taxa_list = None
 
-# If custom_taxa_list is not None, when should we apply the custom taxonomy?  Can be
-# 'before_smoothing' or 'after_smoothing'.
-custom_taxa_stage = 'before_smoothing'
-
 # If custom_taxa_list is not None, should we propagate labels *down* the taxonomy tree?
 # E.g. if your custom list says there's only one carnivore in your ecosystem, should we
 # turn *every* carnivore prediction (including "order carnivora") into that taxon?
@@ -421,7 +417,6 @@ if custom_taxa_list is not None:
 
     assert os.path.isfile(custom_taxa_list), \
         'Could not find custom taxa file {}'.format(custom_taxa_list)
-    assert custom_taxa_stage in ('before_smoothing','after_smoothing')
 
     # First check whether there's a taxonomy file in the model folder
     if taxonomy_file is None:
@@ -1022,18 +1017,21 @@ elimination (RDE), but since I'm essentially always doing RDE, I'm basically nev
 interested in this preview.  There is a similar cell below for previewing results
 *after* RDE, which I almost always run.
 """
+generate_pre_rde_preview = False
 
-preview_options = deepcopy(preview_options_base)
+if generate_pre_rde_preview:
 
-preview_folder = path_join(postprocessing_output_folder,
-    base_task_name + '_{:.3f}'.format(preview_options.confidence_threshold))
-preview_options.md_results_file = combined_api_output_file
-preview_options.output_dir = preview_folder
+    preview_options = deepcopy(preview_options_base)
 
-print('Generating pre-RDE preview in {}'.format(preview_folder))
-ppresults = process_batch_results(preview_options)
-open_file(ppresults.output_html_file, attempt_to_open_in_wsl_host=True, browser_name='chrome')
-# SingletonHTTPServer.start_server(preview_folder,port=8000); open_file('http://localhost:8000')
+    preview_folder = path_join(postprocessing_output_folder,
+        base_task_name + '_{:.3f}'.format(preview_options.confidence_threshold))
+    preview_options.md_results_file = combined_api_output_file
+    preview_options.output_dir = preview_folder
+
+    print('Generating pre-RDE preview in {}'.format(preview_folder))
+    ppresults = process_batch_results(preview_options)
+    open_file(ppresults.output_html_file, attempt_to_open_in_wsl_host=True, browser_name='chrome')
+    # SingletonHTTPServer.start_server(preview_folder,port=8000); open_file('http://localhost:8000')
 
 
 #%% Repeat detection elimination, phase 1
@@ -1137,17 +1135,21 @@ remove_repeat_detections.remove_repeat_detections(
 
 #%% Preview (post-RDE)
 
-preview_options = deepcopy(preview_options_base)
+generate_post_rde_preview = False
 
-preview_folder = path_join(postprocessing_output_folder,
-    base_task_name + '_{}_{:.3f}'.format(rde_string, preview_options.confidence_threshold))
-preview_options.md_results_file = filtered_output_filename
-preview_options.output_dir = preview_folder
+if generate_post_rde_preview:
 
-print('Generating post-RDE preview in {}'.format(preview_folder))
-ppresults = process_batch_results(preview_options)
-open_file(ppresults.output_html_file,attempt_to_open_in_wsl_host=True,browser_name='chrome')
-# SingletonHTTPServer.start_server(preview_folder,port=8000); open_file('http://localhost:8000')
+    preview_options = deepcopy(preview_options_base)
+
+    preview_folder = path_join(postprocessing_output_folder,
+        base_task_name + '_{}_{:.3f}'.format(rde_string, preview_options.confidence_threshold))
+    preview_options.md_results_file = filtered_output_filename
+    preview_options.output_dir = preview_folder
+
+    print('Generating post-RDE preview in {}'.format(preview_folder))
+    ppresults = process_batch_results(preview_options)
+    open_file(ppresults.output_html_file,attempt_to_open_in_wsl_host=True,browser_name='chrome')
+    # SingletonHTTPServer.start_server(preview_folder,port=8000); open_file('http://localhost:8000')
 
 
 #%% SpeciesNet derived constants
@@ -1223,7 +1225,7 @@ sequence_smoothed_classification_file = \
                             'seqsmoothing')
 
 custom_taxa_output_file = insert_before_extension(
-    ensemble_output_file_image_level_md_format,'custom-species-{}'.format(custom_taxa_stage))
+    ensemble_output_file_image_level_md_format,'custom-taxa-list')
 
 
 ## Miscellaneous
@@ -1290,9 +1292,7 @@ if run_tasks_in_notebook:
     # applying a custom taxa list
     enable_geofence = True
 
-    if country_code is None:
-        enable_geofence = False
-    if (custom_taxa_list is not None) and (custom_taxa_stage == 'before_smoothing'):
+    if (country_code is None) or (custom_taxa_list is not None):
         enable_geofence = False
 
     if enable_geofence:
@@ -1548,10 +1548,9 @@ if not run_tasks_in_notebook:
     cmd += ' --predictions_json "{}"'.format(ensemble_output_file_modular_crops)
     cmd += ' --ignore_existing_predictions'
 
-    # Currently we skip the geofence if either (a) we don't have a country or (b) we're imminently
-    # going to apply a custom taxa list.
-    if (country_code is None) or \
-       ((custom_taxa_list is not None) and (custom_taxa_stage == 'before_smoothing')):
+    # Currently we skip the geofence if either (a) we don't have a country or (b) we're going
+    # to apply a custom taxa list.
+    if (country_code is None) or (custom_taxa_list is not None):
         enable_geofence = False
         cmd += ' --nogeofence'
 
@@ -1643,23 +1642,27 @@ print('Loaded results for {} images with {} failures'.format(
 
 #%% Preview (post-classification, pre-smoothing/pre-custom-taxa)
 
-preview_options = deepcopy(preview_options_base)
+generate_post_classification_preview = False
 
-preview_folder = path_join(postprocessing_output_folder,
-    base_task_name + '_{}_classification'.format(preview_options.confidence_threshold))
-preview_options.md_results_file = ensemble_output_file_image_level_md_format
-preview_options.output_dir = preview_folder
-preview_options.footer_text = geofence_footer
+if generate_post_classification_preview:
 
-print('Generating post-classification preview in {}'.format(preview_folder))
-ppresults = process_batch_results(preview_options)
-open_file(ppresults.output_html_file,attempt_to_open_in_wsl_host=True,browser_name='chrome')
-# SingletonHTTPServer.start_server(preview_folder,port=8000); open_file('http://localhost:8000')
+    preview_options = deepcopy(preview_options_base)
+
+    preview_folder = path_join(postprocessing_output_folder,
+        base_task_name + '_{}_classification'.format(preview_options.confidence_threshold))
+    preview_options.md_results_file = ensemble_output_file_image_level_md_format
+    preview_options.output_dir = preview_folder
+    preview_options.footer_text = geofence_footer
+
+    print('Generating post-classification preview in {}'.format(preview_folder))
+    ppresults = process_batch_results(preview_options)
+    open_file(ppresults.output_html_file,attempt_to_open_in_wsl_host=True,browser_name='chrome')
+    # SingletonHTTPServer.start_server(preview_folder,port=8000); open_file('http://localhost:8000')
 
 
 #%% Possibly apply a custom taxa list (before smoothing)
 
-if (custom_taxa_list is not None) and (custom_taxa_stage == 'before_smoothing'):
+if custom_taxa_list is not None:
 
     print('Restricting to custom taxonomy list: {}'.format(custom_taxa_list))
 
@@ -1694,7 +1697,12 @@ if remove_classifications_from_non_animals:
 
 #%% Preview (post-custom-taxa, pre-smoothing)
 
-if (custom_taxa_list is not None) and (custom_taxa_stage == 'before_smoothing'):
+generate_post_custom_taxa_preview = False
+
+if generate_post_custom_taxa_preview:
+
+    assert custom_taxa_list is not None, \
+        "No custom taxa list, I don't think you meant to generate a post-custom-taxa preview"
 
     preview_options = deepcopy(preview_options_base)
 
@@ -1728,17 +1736,21 @@ _ = smooth_classification_results_image_level(input_file=pre_smoothing_file,
 
 #%% Preview (post-within-image smoothing)
 
-preview_options = deepcopy(preview_options_base)
+generate_post_within_image_smoothing_preview = False
 
-preview_folder = path_join(postprocessing_output_folder,
-    base_task_name + '_{}_within-image-smoothing'.format(preview_options.confidence_threshold))
-preview_options.md_results_file = classifier_output_path_within_image_smoothing
-preview_options.output_dir = preview_folder
+if generate_post_within_image_smoothing_preview:
 
-print('Generating post-within-image-smoothing preview in {}'.format(preview_folder))
-ppresults = process_batch_results(preview_options)
-open_file(ppresults.output_html_file,attempt_to_open_in_wsl_host=True,browser_name='chrome')
-# SingletonHTTPServer.start_server(preview_folder,port=8000); open_file('http://localhost:8000')
+    preview_options = deepcopy(preview_options_base)
+
+    preview_folder = path_join(postprocessing_output_folder,
+        base_task_name + '_{}_within-image-smoothing'.format(preview_options.confidence_threshold))
+    preview_options.md_results_file = classifier_output_path_within_image_smoothing
+    preview_options.output_dir = preview_folder
+
+    print('Generating post-within-image-smoothing preview in {}'.format(preview_folder))
+    ppresults = process_batch_results(preview_options)
+    open_file(ppresults.output_html_file,attempt_to_open_in_wsl_host=True,browser_name='chrome')
+    # SingletonHTTPServer.start_server(preview_folder,port=8000); open_file('http://localhost:8000')
 
 
 #%% Build sequences
@@ -1921,48 +1933,19 @@ _ = smooth_classification_results_sequence_level(input_file=input_file_for_seque
 
 #%% Preview (post-sequence-smoothing)
 
-preview_options = deepcopy(preview_options_base)
+generate_post_sequence_smoothing_preview = False
 
-preview_folder = path_join(postprocessing_output_folder,
-    base_task_name + '_{}_sequence-smoothing'.format(preview_options.confidence_threshold))
-preview_options.md_results_file = sequence_smoothed_classification_file
-preview_options.output_dir = preview_folder
-preview_options.footer_text = geofence_footer
-preview_options.category_name_to_sort_weight = \
-    {'animal':1,'blank':1,'unknown':1,'unreliable':1,'mammal':1,'no cv result':1}
-
-print('Generating post-sequence-smoothing preview in {}'.format(preview_folder))
-ppresults = process_batch_results(preview_options)
-open_file(ppresults.output_html_file,attempt_to_open_in_wsl_host=True,browser_name='chrome')
-# SingletonHTTPServer.start_server(preview_folder,port=8000); open_file('http://localhost:8000')
-
-
-#%% Possibly apply a custom taxa list (after smoothing)
-
-if (custom_taxa_list is not None) and (custom_taxa_stage == 'after_smoothing'):
-
-    taxa_list = custom_taxa_list
-    custom_taxa_output_file = insert_before_extension(
-        sequence_smoothed_classification_file,'custom-species')
-
-    restrict_to_taxa_list(taxa_list=taxa_list,
-                          speciesnet_taxonomy_file=taxonomy_file,
-                          input_file=sequence_smoothed_classification_file,
-                          output_file=custom_taxa_output_file,
-                          allow_walk_down=custom_taxa_allow_walk_down)
-
-
-#%% Preview (post-custom_taxa-smoothing)
-
-if (custom_taxa_list is not None) and (custom_taxa_stage == 'after_smoothing'):
+if generate_post_sequence_smoothing_preview:
 
     preview_options = deepcopy(preview_options_base)
 
     preview_folder = path_join(postprocessing_output_folder,
-        base_task_name + '_{}_custom_taxa'.format(preview_options.confidence_threshold))
-    preview_options.md_results_file = custom_taxa_output_file
+        base_task_name + '_{}_sequence-smoothing'.format(preview_options.confidence_threshold))
+    preview_options.md_results_file = sequence_smoothed_classification_file
     preview_options.output_dir = preview_folder
     preview_options.footer_text = geofence_footer
+    preview_options.category_name_to_sort_weight = \
+        {'animal':1,'blank':1,'unknown':1,'unreliable':1,'mammal':1,'no cv result':1}
 
     print('Generating post-sequence-smoothing preview in {}'.format(preview_folder))
     ppresults = process_batch_results(preview_options)
@@ -1989,6 +1972,28 @@ _ = subset_json_detector_output(input_fn_abs, trimmed_classification_file, optio
 validation_options = ValidateBatchResultsOptions()
 validation_options.raise_errors = True
 _ = validate_batch_results(trimmed_classification_file, validation_options)
+
+
+#%% Preview (after ategory trimming)
+
+generate_post_trimming_preview = True
+
+if generate_post_trimming_preview:
+
+    preview_options = deepcopy(preview_options_base)
+
+    preview_folder = path_join(postprocessing_output_folder,
+        base_task_name + '_{}_category-trimmed'.format(preview_options.confidence_threshold))
+    preview_options.md_results_file = trimmed_classification_file
+    preview_options.output_dir = preview_folder
+    preview_options.footer_text = geofence_footer
+    preview_options.category_name_to_sort_weight = \
+        {'animal':1,'blank':1,'unknown':1,'unreliable':1,'mammal':1,'no cv result':1}
+
+    print('Generating category-trimmed preview in {}'.format(preview_folder))
+    ppresults = process_batch_results(preview_options)
+    open_file(ppresults.output_html_file,attempt_to_open_in_wsl_host=True,browser_name='chrome')
+    # SingletonHTTPServer.start_server(preview_folder,port=8000); open_file('http://localhost:8000')
 
 
 #%% Zip .json files

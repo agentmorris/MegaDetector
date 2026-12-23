@@ -1191,11 +1191,6 @@ def parallel_push_results_for_images(payloads,
         'Mismatch between {} results and {} payloads'.format(
             len(results),len(payloads))
 
-    # The job finished, so we no longer need the checkpoint file
-    if (checkpoint_file is not None) and os.path.isfile(checkpoint_file):
-        os.remove(checkpoint_file)
-        print('Deleted checkpoint file {}'.format(checkpoint_file))
-
     return results
 
 # ...def parallel_push_results_for_images(...)

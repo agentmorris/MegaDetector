@@ -94,17 +94,6 @@ E2
 !maintenance
 
 
-## Remove custom_taxa_stage from manage_local_batch
-
-There was a time when it made sense to allow applying the custom taxa list before or after smoothing in manage_local_batch, but it no longer makes sense.  "before_smoothing" is always the right value.  Removing custom_taxa_stage would clean up manage_local_batch a bit.
-
-P2
-
-E0
-
-!maintenance
-
-
 ## Support video in postprocessing
 
 postprocess_batch_results currently has no support for video.  When run on a .json file that points to videos, extract frames in a sensible way to generate previews.
