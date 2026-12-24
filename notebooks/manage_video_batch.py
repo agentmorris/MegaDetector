@@ -73,6 +73,8 @@ frame_filenames_by_video,fs_by_video,video_filenames = \
 
 #%% Load or cache frame rate information
 
+import json
+
 if os.path.isfile(frame_rate_cache):
 
     print('Loading frame rate info from {}'.format(frame_rate_cache))

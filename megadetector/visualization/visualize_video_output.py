@@ -127,6 +127,9 @@ class VideoVisualizationOptions:
         #: detections, most commonly ['person'], or None
         self.category_names_to_blur = None
 
+        #: Exclude videos with more than this many unique labels
+        self.max_num_categories = None
+
 # ...class VideoVisualizationOptions
 
 
@@ -417,6 +420,15 @@ def _process_video(video_entry,
     else:
         category_names = 'none'
 
+    if options.max_num_categories is not None:
+
+        if len(category_names_list) > options.max_num_categories:
+
+            print('Ignoring category string {} for {} (too many categories)'.format(
+                    category_names,output_fn_relative))
+            result['error'] = SKIPPED_STRING + ': {}'.format(category_names)
+            return result
+
     if options.exclude_category_name_strings is not None:
 
         # Make sure this value is a list
@@ -424,7 +436,7 @@ def _process_video(video_entry,
             options.exclude_category_name_strings = [options.exclude_category_name_strings]
 
         if category_names in options.exclude_category_name_strings:
-            print('Ignoring category string {} for {}'.format(
+            print('Ignoring category string {} for {} (excluded by string)'.format(
                 category_names,output_fn_relative))
             result['error'] = SKIPPED_STRING + ': {}'.format(category_names)
             return result
@@ -437,7 +449,7 @@ def _process_video(video_entry,
 
         for category_name in category_names_list:
             if category_name in options.exclude_category_names:
-                print('Ignoring category {} for {}'.format(
+                print('Ignoring category {} for {} (excluded by categories)'.format(
                     category_name,output_fn_relative))
                 result['error'] = SKIPPED_STRING + ': {}'.format(category_name)
                 return result

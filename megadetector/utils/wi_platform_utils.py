@@ -899,13 +899,124 @@ def push_results_for_images(payload,
     return to_return
 
 
+def _data_file_ids_for_payload(payload):
+    """
+    Extract the list of data file IDs from a payload, returning None if the payload
+    is malformed.
+
+    Args:
+        payload (dict): a payload suitable for push_results_for_images
+
+    Returns:
+        list: list of data file IDs, or None if they could not be extracted
+    """
+
+    try:
+        return [prediction['data_file_id'] for prediction in payload['predictions']]
+    except Exception:
+        return None
+
+
+def _write_push_checkpoint(checkpoint_file, chunk_size, n_payloads, n_chunks_completed, results):
+    """
+    Write a checkpoint for parallel_push_results_for_images.  Writes to a temporary
+    file, then swaps it into place with os.replace(), so a crash during the write
+    never leaves a truncated checkpoint file.
+
+    Args:
+        checkpoint_file (str): checkpoint .json file to write
+        chunk_size (int): chunk size used for this job
+        n_payloads (int): total number of payloads in this job
+        n_chunks_completed (int): number of chunks represented in [results]
+        results (list): list of result dicts (one per payload) for all completed chunks
+    """
+
+    checkpoint_data = {
+        'chunk_size': chunk_size,
+        'n_payloads': n_payloads,
+        'n_chunks_completed': n_chunks_completed,
+        'results': results
+    }
+
+    checkpoint_dir = os.path.dirname(os.path.abspath(checkpoint_file))
+    os.makedirs(checkpoint_dir, exist_ok=True)
+
+    tmp_file = checkpoint_file + '.tmp'
+    with open(tmp_file, 'w') as f:
+        json.dump(checkpoint_data, f, indent=1)
+    os.replace(tmp_file, checkpoint_file)
+
+# ...def _write_push_checkpoint(...)
+
+
+def _load_push_checkpoint(checkpoint_file, payload_chunks, chunk_size, n_payloads):
+    """
+    Load and validate a checkpoint written by _write_push_checkpoint.  Raises an
+    error if the checkpoint doesn't appear to match the current job.
+
+    Args:
+        checkpoint_file (str): checkpoint .json file to load
+        payload_chunks (list): list of payload chunks for the current job
+        chunk_size (int): chunk size for the current job
+        n_payloads (int): total number of payloads in the current job
+
+    Returns:
+        tuple: (n_chunks_completed, results)
+    """
+
+    with open(checkpoint_file, 'r') as f:
+        checkpoint_data = json.load(f)
+
+    for k in ('chunk_size', 'n_payloads', 'n_chunks_completed', 'results'):
+        assert k in checkpoint_data, \
+            'Checkpoint file {} is missing field {}'.format(checkpoint_file, k)
+
+    assert checkpoint_data['chunk_size'] == chunk_size, \
+        'Checkpoint file {} was written with chunk size {}, current chunk size is {}'.format(
+            checkpoint_file, checkpoint_data['chunk_size'], chunk_size)
+
+    assert checkpoint_data['n_payloads'] == n_payloads, \
+        'Checkpoint file {} was written for {} payloads, current job has {} payloads'.format(
+            checkpoint_file, checkpoint_data['n_payloads'], n_payloads)
+
+    n_chunks_completed = checkpoint_data['n_chunks_completed']
+    results = checkpoint_data['results']
+
+    assert n_chunks_completed <= len(payload_chunks), \
+        'Checkpoint file {} has {} completed chunks, but the current job has only {} chunks'.format(
+            checkpoint_file, n_chunks_completed, len(payload_chunks))
+
+    expected_n_results = sum(len(c) for c in payload_chunks[0:n_chunks_completed])
+    assert len(results) == expected_n_results, \
+        'Checkpoint file {} has {} results, expected {} for {} completed chunks'.format(
+            checkpoint_file, len(results), expected_n_results, n_chunks_completed)
+
+    # Make sure the data file IDs in the checkpoint match the payloads in the
+    # completed chunks
+    completed_payloads = [p for c in payload_chunks[0:n_chunks_completed] for p in c]
+    for i_payload, (payload, result) in enumerate(zip(completed_payloads, results)):
+        stored_ids = result.get('data_file_ids', None)
+        current_ids = _data_file_ids_for_payload(payload)
+        assert stored_ids == current_ids, \
+            'Checkpoint file {} does not match payload {}: data file IDs differ'.format(
+                checkpoint_file, i_payload)
+
+    print('Resuming from checkpoint {}: {} of {} chunks ({} of {} payloads) already pushed'.format(
+        checkpoint_file, n_chunks_completed, len(payload_chunks), len(results), n_payloads))
+
+    return n_chunks_completed, results
+
+# ...def _load_push_checkpoint(...)
+
+
 def parallel_push_results_for_images(payloads,
                                      auth_info,
                                      url=process_cv_response_url,
                                      verbose=False,
                                      pool_type='thread',
                                      n_workers=10,
-                                     chunk_size=None):
+                                     chunk_size=None,
+                                     checkpoint_file=None):
     """
     Push results for the list of payloads in [payloads] to the process_cv_response API,
     parallelized over multiple workers.
@@ -927,10 +1038,22 @@ def parallel_push_results_for_images(payloads,
             expected to run longer than that.  Requires that [auth_info] be client
             secret information (a dict or a filename), rather than an already-created
             token.
+        checkpoint_file (str, optional): if not None, a .json file used to record
+            results after each chunk is pushed.  If this file already exists, the job
+            resumes from that checkpoint, skipping chunks that were already pushed
+            (results for those chunks are returned from the checkpoint).  Results are
+            recorded regardless of whether individual calls succeeded.  The file is
+            deleted when the job finishes.  Requires that [chunk_size] is not None;
+            the chunk size is also the checkpoint interval.
 
     Returns:
-        list of int: list of http response codes, one per payload
+        list of dict: list of results, one per payload, each with fields 'status_code',
+        'error', and 'data_file_ids' (see push_results_for_images)
     """
+
+    if checkpoint_file is not None:
+        assert chunk_size is not None, \
+            'Checkpointing requires a non-None chunk_size (the chunk size is the checkpoint interval)'
 
     # If we've been given client secret information...
     if isinstance(auth_info,dict) or \
@@ -975,10 +1098,42 @@ def parallel_push_results_for_images(payloads,
     # ...def _headers_for_next_chunk()
 
     results = []
+    n_chunks_completed = 0
 
-    if n_workers == 1:
+    if (checkpoint_file is not None) and os.path.isfile(checkpoint_file):
+        n_chunks_completed, results = _load_push_checkpoint(checkpoint_file,
+                                                            payload_chunks,
+                                                            chunk_size,
+                                                            len(payloads))
+    elif checkpoint_file is not None:
+        print('Checkpoints will be written to {}'.format(checkpoint_file))
 
-        for payload_chunk in payload_chunks:
+    def _chunk_finished(i_chunk):
+        """
+        Record that chunk [i_chunk] has finished, writing a checkpoint if
+        checkpointing is enabled.  Assumes [results] contains results for all
+        chunks up to and including [i_chunk].
+        """
+
+        if checkpoint_file is not None:
+            print('Writing checkpoint file to {}'.format(checkpoint_file))
+            _write_push_checkpoint(checkpoint_file,
+                                   chunk_size,
+                                   len(payloads),
+                                   i_chunk + 1,
+                                   results)
+
+    # ...def _chunk_finished(...)
+
+    chunks_to_process = list(enumerate(payload_chunks))[n_chunks_completed:]
+
+    if len(chunks_to_process) == 0:
+
+        print('All chunks have already been pushed, nothing to do')
+
+    elif n_workers == 1:
+
+        for i_chunk, payload_chunk in chunks_to_process:
 
             headers = _headers_for_next_chunk()
 
@@ -987,6 +1142,8 @@ def parallel_push_results_for_images(payloads,
                                                        headers=headers,
                                                        url=url,
                                                        verbose=verbose))
+
+            _chunk_finished(i_chunk)
 
         # ...for each chunk
 
@@ -1007,9 +1164,9 @@ def parallel_push_results_for_images(payloads,
             print('Created a {} pool of {} workers'.format(
                 pool_string,n_workers))
 
-            with tqdm(total=len(payloads)) as progress_bar:
+            with tqdm(total=len(payloads),initial=len(results)) as progress_bar:
 
-                for payload_chunk in payload_chunks:
+                for i_chunk, payload_chunk in chunks_to_process:
 
                     headers = _headers_for_next_chunk()
 
@@ -1018,6 +1175,8 @@ def parallel_push_results_for_images(payloads,
                         payload_chunk):
                         results.append(result)
                         progress_bar.update(1)
+
+                    _chunk_finished(i_chunk)
 
                 # ...for each chunk
 

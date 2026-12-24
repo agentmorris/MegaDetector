@@ -76,6 +76,7 @@ from megadetector.detection.run_detector import \
 from megadetector.utils import path_utils
 from megadetector.utils import ct_utils
 from megadetector.utils.ct_utils import parse_kvp_list
+from megadetector.utils.ct_utils import parse_bool_string
 from megadetector.utils.ct_utils import split_list_into_n_chunks
 from megadetector.utils.ct_utils import sort_list_of_dicts_by_key
 from megadetector.visualization import visualization_utils as vis_utils
@@ -85,11 +86,14 @@ from megadetector.data_management.annotation_constants import DEFAULT_DETECTOR_L
 # Numpy FutureWarnings from tensorflow import
 warnings.filterwarnings('ignore', category=FutureWarning)
 
-# Default number of loaders to use when --image_queue is set
+# Should we load images on a pool of loader workers (the "image queue") by default?
+default_use_image_queue = True
+
+# Default number of loaders to use for the image queue
 default_loaders = 4
 
 # Should we do preprocessing on the image queue?
-default_preprocess_on_image_queue = False
+default_preprocess_on_image_queue = True
 
 # Maximum size of the image loading queue (in images).
 max_queue_size = 32
@@ -794,6 +798,56 @@ def _stop_producers(producers, queues):
 # ...def _stop_producers(...)
 
 
+def _start_producers(producers, use_threads_for_queue):
+    """
+    Starts the loader workers.
+
+    Worker processes are started concurrently.  With the "spawn" start method (the only one
+    on Windows, and the default on macOS), Process.start() writes the pickled worker arguments
+    to a pipe that the child only reads after it has re-imported the main module, which takes
+    several seconds when that module imports torch.  When the arguments are larger than the pipe
+    buffer (any real list of images), each start() blocks until that child is ready, so starting
+    workers one at a time costs several seconds per worker.
+
+    Args:
+        producers (list): the Thread or Process objects for the loader workers
+        use_threads_for_queue (bool): whether the workers are threads (True) or processes (False)
+    """
+
+    for producer in producers:
+        # We launch workers with daemon=True if we are using threads, so they don't prevent
+        # the main process from exiting.  If we are using processes, we can clean up immediately
+        # if the main process has an error, as long as daemon=False, so we set daemon=False if
+        # we're using processes.
+        #
+        # Also see _stop_producers().
+        producer.daemon = use_threads_for_queue
+
+    if use_threads_for_queue or (len(producers) < 2):
+        for producer in producers:
+            producer.start()
+        return
+
+    start_errors = []
+
+    def _start(producer):
+        try:
+            producer.start()
+        except BaseException as e:
+            start_errors.append(e)
+
+    starters = [Thread(target=_start,args=(producer,)) for producer in producers]
+    for starter in starters:
+        starter.start()
+    for starter in starters:
+        starter.join()
+
+    if len(start_errors) > 0:
+        raise start_errors[0]
+
+# ...def _start_producers(...)
+
+
 def _run_detector_with_image_queue(image_files,
                                    model_file,
                                    confidence_threshold,
@@ -890,15 +944,7 @@ def _run_detector_with_image_queue(image_files,
             producer = Process(target=_run_loader_worker,args=worker_args)
         producers.append(producer)
 
-    for producer in producers:
-        # We launch workers with daemon=True if we are using threads, so they don't prevent
-        # the main process from exiting.  If we are using processes, we can clean up immediately
-        # if the main process has an error, as long as daemon=False, so we set daemon=False if
-        # we're using processes.
-        #
-        # Also see _stop_producers().
-        producer.daemon = use_threads_for_queue
-        producer.start()
+    _start_producers(producers,use_threads_for_queue)
 
     # The consumer runs here in the calling process, and returns when all the producers
     # have finished
@@ -1372,7 +1418,7 @@ def load_and_run_detector_batch(model_file,
                                 checkpoint_frequency=-1,
                                 results=None,
                                 n_cores=1,
-                                use_image_queue=False,
+                                use_image_queue=None,
                                 quiet=False,
                                 image_size=None,
                                 class_mapping_filename=None,
@@ -1386,7 +1432,7 @@ def load_and_run_detector_batch(model_file,
                                 preprocess_on_image_queue=default_preprocess_on_image_queue,
                                 batch_size=1,
                                 verbose_output=False,
-                                use_threads_for_queue=False):
+                                use_threads_for_queue=True):
     """
     Load a model file and run it on a list of images.
 
@@ -1404,7 +1450,9 @@ def load_and_run_detector_batch(model_file,
         results (list, optional): list of dicts, existing results loaded from checkpoint; generally
             not useful if you're using this function outside of the CLI
         n_cores (int, optional): number of parallel worker to use, ignored if we're running on a GPU
-        use_image_queue (bool, optional): use a dedicated worker for image loading
+        use_image_queue (bool, optional): load (and by default preprocess) images on a pool of
+            loader workers.  None (default) enables the image queue, unless n_cores > 1 and no GPU
+            is available, in which case it uses n_cores parallel workers without an image queue.
         quiet (bool, optional): disable per-image console output
         image_size (int, optional): image size to use for inference, only mess with this
             if (a) you're using a model other than MegaDetector or (b) you know what you're
@@ -1426,7 +1474,9 @@ def load_and_run_detector_batch(model_file,
             string containing a list of k=v pairs.
         loader_workers (int, optional): number of loaders to use, only relevant when use_image_queue is True
         preprocess_on_image_queue (bool, optional): if the image queue is enabled, should it handle
-            image loading and preprocessing (True), or just image loading (False)?
+            image loading and preprocessing (True), or just image loading (False)?  Ignored (and
+            treated as False) for TensorFlow (.pb) models, which don't support preprocessing on
+            the image queue.
         batch_size (int, optional): batch size for GPU processing, automatically set to 1 for CPU processing
         verbose_output (bool, optional): enable additional debug output
         use_threads_for_queue (bool, optional): use threads (rather than processes) for the data
@@ -1531,11 +1581,23 @@ def load_and_run_detector_batch(model_file,
               'GPUs is not currently supported, defaulting to one GPU')
         n_cores = 1
 
+    # By default, use the image queue, unless the caller asked for multiple CPU cores (if a
+    # GPU is available, we've already reduced n_cores to 1)
+    if use_image_queue is None:
+        use_image_queue = (n_cores <= 1)
+
     if (n_cores > 1) and use_image_queue:
 
         print('Warning: multiple cores requested, but the image queue is enabled; parallelization ' + \
               'with the image queue is not currently supported, defaulting to one worker')
         n_cores = 1
+
+    # TensorFlow detectors don't support preprocessing on the image queue
+    if use_image_queue and preprocess_on_image_queue and model_file.endswith('.pb'):
+
+        print('Preprocessing on the image queue is not supported for TensorFlow models, ' + \
+              'loading images on the image queue without preprocessing')
+        preprocess_on_image_queue = False
 
     if (batch_size is None) or (batch_size <=0):
         batch_size = 1
@@ -2136,100 +2198,6 @@ def write_results_to_file(results,
 # ...def write_results_to_file(...)
 
 
-#%% Interactive driver
-
-if False:
-
-    pass
-
-    #%%
-
-    model_file = 'MDV5A'
-    image_dir = r'g:\camera_traps\camera_trap_images'
-    output_file = r'g:\temp\md-test.json'
-
-    recursive = True
-    output_relative_filenames = True
-    include_max_conf = False
-    quiet = True
-    image_size = None
-    use_image_queue = False
-    confidence_threshold = 0.0001
-    checkpoint_frequency = 5
-    checkpoint_path = None
-    resume_from_checkpoint = 'auto'
-    allow_checkpoint_overwrite = False
-    ncores = 1
-    class_mapping_filename = None
-    include_image_size = True
-    include_image_timestamp = True
-    include_exif_tags = None
-    overwrite_handling = None
-
-    # Generate a command line
-    cmd = 'python run_detector_batch.py "{}" "{}" "{}"'.format(
-        model_file,image_dir,output_file)
-
-    if recursive:
-        cmd += ' --recursive'
-    if output_relative_filenames:
-        cmd += ' --output_relative_filenames'
-    if include_max_conf:
-        cmd += ' --include_max_conf'
-    if image_size is not None:
-        cmd += ' --image_size {}'.format(image_size)
-    if use_image_queue:
-        cmd += ' --use_image_queue'
-    if confidence_threshold is not None:
-        cmd += ' --threshold {}'.format(confidence_threshold)
-    if checkpoint_frequency is not None:
-        cmd += ' --checkpoint_frequency {}'.format(checkpoint_frequency)
-    if checkpoint_path is not None:
-        cmd += ' --checkpoint_path "{}"'.format(checkpoint_path)
-    if resume_from_checkpoint is not None:
-        cmd += ' --resume_from_checkpoint "{}"'.format(resume_from_checkpoint)
-    if allow_checkpoint_overwrite:
-        cmd += ' --allow_checkpoint_overwrite'
-    if ncores is not None:
-        cmd += ' --ncores {}'.format(ncores)
-    if class_mapping_filename is not None:
-        cmd += ' --class_mapping_filename "{}"'.format(class_mapping_filename)
-    if include_image_size:
-        cmd += ' --include_image_size'
-    if include_image_timestamp:
-        cmd += ' --include_image_timestamp'
-    if include_exif_tags is not None:
-        cmd += ' --include_exif_tags "{}"'.format(include_exif_tags)
-    if overwrite_handling is not None:
-        cmd += ' --overwrite_handling {}'.format(overwrite_handling)
-
-    print(cmd)
-    import clipboard; clipboard.copy(cmd)
-
-
-    #%% Run inference interactively
-
-    image_file_names = path_utils.find_images(image_dir, recursive=False)
-    results = None
-
-    start_time = time.time()
-
-    results = load_and_run_detector_batch(model_file=model_file,
-                                          image_file_names=image_file_names,
-                                          checkpoint_path=checkpoint_path,
-                                          confidence_threshold=confidence_threshold,
-                                          checkpoint_frequency=checkpoint_frequency,
-                                          results=results,
-                                          n_cores=ncores,
-                                          use_image_queue=use_image_queue,
-                                          quiet=quiet,
-                                          image_size=image_size)
-
-    elapsed = time.time() - start_time
-
-    print('Finished inference in {}'.format(humanfriendly.format_timespan(elapsed)))
-
-
 #%% Command-line driver
 
 def main(): # noqa
@@ -2274,17 +2242,40 @@ def main(): # noqa
         help='Enable image augmentation'
     )
     parser.add_argument(
-        '--use_image_queue',
+        '--no_use_image_queue',
         action='store_true',
-        help='Pre-load images on a worker pool, may help keep your GPU busy.')
+        help='Disable the image queue (by default, images are loaded on a pool of workers, ' + \
+             'which helps keep your GPU busy)')
     parser.add_argument(
-        '--preprocess_on_image_queue',
+        '--no_preprocess_on_image_queue',
         action='store_true',
-        help='Whether to do image resizing on the image queue (PyTorch detectors only)')
+        help='Only load images on the image queue, rather than loading and preprocessing them ' + \
+             '(by default, images are loaded and preprocessed on the image queue)')
     parser.add_argument(
         '--use_threads_for_queue',
         action='store_true',
-        help='Use threads (rather than processes) for the image queue; only relevant if --use_image_queue is set')
+        help='Use threads (rather than processes) for the image queue')
+    parser.add_argument(
+        '--fp16',
+        action='store_true',
+        help='Use half-precision (fp16) inference; faster on most GPUs, but results differ ' + \
+             'slightly from full-precision inference.  Only supported for YOLOv5-based models on ' + \
+             'CUDA devices, ignored otherwise.')
+
+    # This argument is deprecated: the image queue is now enabled by default (see
+    # --no_use_image_queue), so this is a no-op, retained so existing command lines still work.
+    parser.add_argument(
+        '--use_image_queue',
+        action='store_true',
+        help=argparse.SUPPRESS)
+
+    # This argument is deprecated: preprocessing on the image queue is now enabled by default (see
+    # --no_preprocess_on_image_queue), so this is a no-op, retained so existing command lines still
+    # work.
+    parser.add_argument(
+        '--preprocess_on_image_queue',
+        action='store_true',
+        help=argparse.SUPPRESS)
     parser.add_argument(
         '--threshold',
         type=float,
@@ -2325,7 +2316,7 @@ def main(): # noqa
         '--loader_workers',
         type=int,
         default=default_loaders,
-        help='Number of image loader workers to use; only relevant when --use_image_queue ' + \
+        help='Number of image loader workers to use; ignored if --no_use_image_queue ' + \
             'is set (default {})'.format(default_loaders))
     parser.add_argument(
         '--class_mapping_filename',
@@ -2404,7 +2395,30 @@ def main(): # noqa
     if args.include_exif_data and (args.include_exif_tags is None):
         args.include_exif_tags = 'all'
 
+    # --use_image_queue and --preprocess_on_image_queue are deprecated (they are now the
+    # defaults), but they can't be combined with the options that disable them
+    if args.use_image_queue and args.no_use_image_queue:
+        raise ValueError('--use_image_queue and --no_use_image_queue are incompatible')
+    if args.preprocess_on_image_queue and args.no_preprocess_on_image_queue:
+        raise ValueError('--preprocess_on_image_queue and --no_preprocess_on_image_queue are incompatible')
+
+    # None means "use the image queue unless --ncores > 1 on a CPU"; --use_image_queue
+    # requests the image queue even when --ncores > 1, as it did before the image queue
+    # became the default.
+    if args.no_use_image_queue:
+        use_image_queue = False
+    elif args.use_image_queue:
+        use_image_queue = True
+    else:
+        use_image_queue = None
+
     detector_options = parse_kvp_list(args.detector_options)
+
+    if args.fp16:
+        if ('fp16' in detector_options) and (not parse_bool_string(detector_options['fp16'])):
+            raise ValueError('--fp16 is incompatible with detector option fp16={}'.format(
+                detector_options['fp16']))
+        detector_options['fp16'] = True
 
     # If the specified detector file is really the name of a known model, find
     # (and possibly download) that model
@@ -2599,7 +2613,7 @@ def main(): # noqa
                                           checkpoint_frequency=args.checkpoint_frequency,
                                           results=results,
                                           n_cores=args.ncores,
-                                          use_image_queue=args.use_image_queue,
+                                          use_image_queue=use_image_queue,
                                           quiet=True,
                                           image_size=args.image_size,
                                           class_mapping_filename=args.class_mapping_filename,
@@ -2611,7 +2625,7 @@ def main(): # noqa
                                           force_model_download=False,
                                           detector_options=detector_options,
                                           loader_workers=args.loader_workers,
-                                          preprocess_on_image_queue=args.preprocess_on_image_queue,
+                                          preprocess_on_image_queue=(not args.no_preprocess_on_image_queue),
                                           batch_size=args.batch_size,
                                           verbose_output=args.verbose,
                                           use_threads_for_queue=args.use_threads_for_queue)
