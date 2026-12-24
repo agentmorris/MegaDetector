@@ -960,8 +960,17 @@ def _update_detection_table(repeat_detection_results, options, output_file_name=
 
     # If we're also writing output...
     if output_file_name is not None and len(output_file_name) > 0:
-        write_api_results(detection_results, repeat_detection_results.otherFields,
-                          output_file_name)
+
+        # Record the parameters used to find repeat detections.  Leave out pbar (internal state)
+        # and the image/output folders, which don't affect the results; imageBase can also be a
+        # SAS URL, which shouldn't end up in a results file.
+        other_fields = repeat_detection_results.otherFields
+        if 'info' not in other_fields:
+            other_fields['info'] = {}
+        other_fields['info']['repeat_detection_elimination_options'] = \
+            ct_utils.options_to_dict(options, exclude_fields=['pbar','imageBase','outputBase'])
+
+        write_api_results(detection_results, other_fields, output_file_name)
 
     print(
         'Finished updating detection table\nChanged {} detections that impacted {} max_ps ({} to negative) ({} across confidence threshold)'.format( # noqa

@@ -168,6 +168,55 @@ def pretty_print_object(obj, b_print=True):
     return s
 
 
+def _to_json_compatible(v):
+    """
+    Recursively converts [v] to something json.dump can write: containers are converted
+    element by element, numpy scalars become Python scalars, functions become their
+    qualified names, and anything else that isn't a basic type becomes a string.
+    """
+
+    if (v is None) or isinstance(v, (bool, int, float, str)):
+        return v
+    if isinstance(v, np.generic):
+        return v.item()
+    if isinstance(v, dict):
+        return {str(k): _to_json_compatible(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple, set)):
+        return [_to_json_compatible(x) for x in v]
+    if callable(v) and hasattr(v, '__qualname__'):
+        module = getattr(v, '__module__', None)
+        return v.__qualname__ if module is None else '{}.{}'.format(module, v.__qualname__)
+    return str(v)
+
+
+def options_to_dict(options, exclude_fields=None):
+    """
+    Converts an options object (e.g. ClassificationSmoothingOptions) to a dict that can be
+    written to .json, typically to record the parameters used to produce a results file in
+    that file's "info" field.  Skips fields starting with _.
+
+    Args:
+        options (object): the options object to convert
+        exclude_fields (list, optional): names of additional fields to leave out, e.g.
+            fields that only hold internal state
+
+    Returns:
+        dict: the public fields of [options], with values converted to types .json can
+        represent (functions are stored as their qualified names, other non-basic types
+        as strings)
+    """
+
+    if exclude_fields is None:
+        exclude_fields = []
+
+    d = {}
+    for k, v in vars(options).items():
+        if k.startswith('_') or (k in exclude_fields):
+            continue
+        d[k] = _to_json_compatible(v)
+    return d
+
+
 def is_list_sorted(L, reverse=False): # noqa
     """
     Returns True if the list L appears to be sorted, otherwise False.
