@@ -97,7 +97,7 @@ def _process_labelme_file(image_fn_relative,
     else:
 
         # Read the .json file
-        with open(json_fn_abs,'r') as f:
+        with open(json_fn_abs,'r',encoding='utf-8') as f:
             labelme_data = json.load(f)
         im['width'] = labelme_data['imageWidth']
         im['height'] = labelme_data['imageHeight']
@@ -515,7 +515,7 @@ def find_empty_labelme_files(input_folder,recursive=True):
 
         else:
            # Read the .json file
-           with open(json_fn_abs,'r') as f:
+           with open(json_fn_abs,'r',encoding='utf-8') as f:
                labelme_data = json.load(f)
            shapes = labelme_data['shapes']
            if len(shapes) == 0:

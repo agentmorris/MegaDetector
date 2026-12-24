@@ -62,7 +62,7 @@ def labelme_file_to_yolo_file(labelme_file,
             assert overwrite_behavior == 'overwrite', \
                 'Unrecognized overwrite behavior {}'.format(overwrite_behavior)
 
-    with open(labelme_file,'r') as f:
+    with open(labelme_file,'r',encoding='utf-8') as f:
         labelme_data = json.load(f)
 
     if required_token is not None and required_token not in labelme_data:
@@ -199,7 +199,7 @@ def labelme_folder_to_yolo(labelme_folder,
 
             fn_abs = os.path.join(labelme_folder,fn_relative)
 
-            with open(fn_abs,'r') as f:
+            with open(fn_abs,'r',encoding='utf-8') as f:
                 labelme_data = json.load(f)
                 if required_token not in labelme_data:
                     continue
@@ -218,7 +218,7 @@ def labelme_folder_to_yolo(labelme_folder,
         for fn_relative in valid_labelme_files_relative:
 
             fn_abs = os.path.join(labelme_folder,fn_relative)
-            with open(fn_abs,'r') as f:
+            with open(fn_abs,'r',encoding='utf-8') as f:
                 labelme_data = json.load(f)
                 for shape in labelme_data['shapes']:
                     label = shape['label']
