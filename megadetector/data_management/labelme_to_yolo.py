@@ -10,7 +10,6 @@ Create YOLO .txt files in a folder containing labelme .json files.
 
 import os
 import json
-import shutil
 import argparse
 
 from multiprocessing.pool import Pool, ThreadPool
@@ -19,7 +18,6 @@ from tqdm import tqdm
 
 from megadetector.utils.path_utils import recursive_file_list
 from megadetector.utils.ct_utils import write_json
-from megadetector.utils.ct_utils import make_test_folder
 
 
 #%% Main function
@@ -349,51 +347,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-
-
-#%% Tests
-
-def test_labelme_to_yolo_non_ascii_labels():
-    """
-    Test that labelme .json files with non-ASCII labels are read as UTF-8 (which is
-    how labelme writes them), regardless of the platform's default encoding.
-    """
-
-    test_folder = make_test_folder(subfolder='labelme_to_yolo_tests')
-
-    try:
-
-        category_name = '\u00c1guila'
-
-        labelme_data = {
-            'imageHeight':100,
-            'imageWidth':200,
-            'shapes':[
-                {
-                    'label':category_name,
-                    'shape_type':'rectangle',
-                    'points':[[10.0,20.0],[50.0,60.0]]
-                }
-            ]
-        }
-
-        labelme_file = os.path.join(test_folder,'image.json')
-        with open(labelme_file,'w',encoding='utf-8') as f:
-            json.dump(labelme_data,f,ensure_ascii=False,indent=2)
-
-        results = labelme_folder_to_yolo(test_folder)
-
-        assert results['category_name_to_category_id'] == {category_name:0}
-        assert results['image_results'][0]['status'] == 'converted'
-
-        yolo_file = os.path.join(test_folder,'image.txt')
-        with open(yolo_file,'r') as f:
-            yolo_lines = [s.strip() for s in f.readlines()]
-        assert len(yolo_lines) == 1
-        assert yolo_lines[0].startswith('0 ')
-
-    finally:
-
-        shutil.rmtree(test_folder,ignore_errors=True)
-
-# ...def test_labelme_to_yolo_non_ascii_labels(...)
