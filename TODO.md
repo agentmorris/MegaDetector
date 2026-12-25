@@ -42,6 +42,7 @@ This page is generated with [Markdown Task Viewer](https://github.com/agentmorri
 
 # Issues
 
+
 ## Remove dependency on ultralytics NMS for ultralytics models
 
 The [Ultralytics NMS function](https://github.com/ultralytics/ultralytics/blob/main/ultralytics/utils/nms.py) has some significant limitations, most notably it produces incorrect behavior when a non-configurable timeout is exceeded.  I.e., it just bails after ~2 seconds, which can lead to missed objects if random stuff happens on the machine.  Consequently, there is a custom NMS function in pytorch_detector that replaces this for MDv5, MDv1000-redwood, and MDv1000-cedar.  However, the ultralytics models (sorrel, larch) produce output in a different format that is not supported by the custom NMS function, so currently we fall back to the ultralytics NMS implementation for these models.
@@ -441,6 +442,21 @@ E3
 !maintenance
 
 
+## Remove build dependency on ultralytics-yolov5
+
+We depend on the "ultralytics-yolov5" package (note that this is not "ultralytics" or "yolov5", these are all different packages).  This has been prone to 503 errors during builds, due to a mundane retrieval of a README file for the package description.  This package is not changing; the right long-term solution is to make a copy of this package that I own.  This would also be an opportunity to address the `pkg-resources` deprecation issue.
+
+See `agent-notes/ultralytics-yolov5-dependency` for proposed next steps.
+
+P0
+
+E2
+
+!name[remove-ultralytics-yolov5-build-dependency]
+!maintenance
+!also-see[pkg-resources-deprecation]
+
+
 ## pkg_resources deprecation
 
 YOLO5 depends on the [pkg_resources](https://setuptools.pypa.io/en/latest/pkg_resources.html) module, which was deprecated.  This results in the following warning when running MD and/or SpeciesNet:
@@ -451,14 +467,17 @@ Setuptools is pinned to <82, which makes the warning go away, but isn't a good l
 
 pkg_resources isn't used much in the ultralytics-yolov5 package, but it's also not used in an esoteric corner of the package that will never be imported during normal MD use.  Specifically, it's imported in utils/general.py and loggers/__init__.py.  Both would be easy to replace with newer dependencies, but given that the repo from which this package was built is way out of date, and that there are a few other tiny things I'd love to fix anyway (e.g. the NMS timeout issue), the "right" solution might be to create a new package called something like "md-ultralytics-yolov5", fix all the things I want to fix (including the pkg_resources issue), and take a dependency on that.  But that's a hassle, so I won't do that unless this stops working.
 
-Another option is to inject a stand-in into sys.modules['package_resources'].
+Another option is to inject a stand-in into sys.modules['pkg_resources'].
 
 For posterity, the repo from which the [ultralytics-yolov5](https://pypi.org/project/ultralytics-yolov5) package builds is the [AushExcel/yolov5](https://github.com/AyushExel/yolov5) repo.  I created a snapshot of this repo at [agentmorris/ultralytics-yolov5](https://github.com/agentmorris/ultralytics-yolov5).  If this becomes a breaking issue, that's the repo from which I will create a new package.
+
+See `agent-notes/ultralytics-yolov5-dependency` for proposed next steps.
 
 P1
 
 E2
 
+!name[pkg-resources-deprecation]
 !maintenance
 
 
