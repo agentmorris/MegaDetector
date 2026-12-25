@@ -16,6 +16,9 @@ import os
 import sys
 import argparse
 
+from html import escape
+from urllib.parse import quote
+
 from megadetector.utils.path_utils import is_image_file
 
 
@@ -40,7 +43,7 @@ def _create_plain_index(root, dirs, files, dirname=None):
 
     if dirname is None:
         dirname = root or '/'
-    dirname = dirname.replace('\\','/')
+    dirname = escape(dirname.replace('\\','/'))
 
     html = "<!DOCTYPE html>\n"
     html += "<html lang='en'><head>"
@@ -68,7 +71,7 @@ def _create_plain_index(root, dirs, files, dirname=None):
         # largest_file_index = max(range(len(jpg_files)), key=lambda x: jpg_file_sizes[x])
 
         html += "<a href='{0}'><img style='height:200px; float:right;' src='{0}' alt='Preview image'></a>\n".\
-            format(jpg_files[0])
+            format(quote(jpg_files[0]))
     else:
         html += "\n"
         # html += "<p style='width:15em; float:right; margin:0;'>[No preview available]</p>\n"
@@ -83,7 +86,7 @@ def _create_plain_index(root, dirs, files, dirname=None):
     if len(dirs) > 0:
         html += "<ul style='list-style-type: none; padding-left:1em;'>\n"
         for dir in sorted(dirs):
-            html += "<li>&#128193; <a href='{0}/index.html'>{0}</a></li>\n".format(dir)
+            html += "<li>&#128193; <a href='{}/index.html'>{}</a></li>\n".format(quote(dir),escape(dir))
         html += "</ul>\n"
     else:
         html += "<p style='padding-left:1em;'>No folders</p>\n"
@@ -93,9 +96,9 @@ def _create_plain_index(root, dirs, files, dirname=None):
         html += "<ul style='list-style-type: none; padding-left:1em;'>\n"
         for fname in sorted(files):
             if is_image_file(fname):
-                html += "<li>&#128443; <a href='{0}'>{0}</a></li>\n".format(fname)
+                html += "<li>&#128443; <a href='{}'>{}</a></li>\n".format(quote(fname),escape(fname))
             else:
-                html += "<li>&#128442; <a href='{0}'>{0}</a></li>\n".format(fname)
+                html += "<li>&#128442; <a href='{}'>{}</a></li>\n".format(quote(fname),escape(fname))
         html += "</ul>\n"
     else:
         html += "<p style = 'padding-left:1em;'>No files</p>\n"
@@ -160,7 +163,7 @@ def create_html_index(dir,
         html = template_fun(root[len(dir):], dirs, files, dirname)
 
         # Write to file
-        with open(output_file, 'wt') as fi:
+        with open(output_file, 'wt', encoding='utf-8') as fi:
             fi.write(html)
 
         if not recursive:
