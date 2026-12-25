@@ -107,6 +107,9 @@ class ClassificationComparisonOptions:
         #: Display name for B
         self.name_b = 'Model B'
 
+        #: Display name for the job/dataset
+        self.job_tag = None
+
         #: Ignore all detections below this confidence threshold (applies to both files).  If
         #: this is None, a typical threshold is selected based on the detector used for A.
         self.detection_threshold = None
@@ -633,7 +636,12 @@ def compare_classification_results(options):
         n_matrix = len(matrix_classes)
         top_classes_string = f'(top {n_matrix} classes)'
 
-    body = """<h1>Classification comparison{name_comparison_string}</h1>
+    if options.job_tag is None:
+        job_tag_string = 'Classification comparison'
+    else:
+        job_tag_string = options.job_tag
+
+    body = """<h1>{job_tag_string}{name_comparison_string}</h1>
 <table class="ab"><tr><th>A</th><td>{name_a}</td><td>{file_a}{note_a}</td></tr>
 <tr><th>B</th><td>{name_b}</td><td>{file_b}{note_b}</td></tr></table>
 <p>{n_images} images{missing_note}.  A and B assign the same image-level label to
@@ -651,6 +659,7 @@ def compare_classification_results(options):
 <h2>All disagreements</h2>
 <table class="sort"><tr><th>images</th><th>A says</th><th>B says</th><th></th></tr>
 {disagreement_rows}</table>""".format(
+        job_tag_string=job_tag_string,
         name_a=name_a, name_b=name_b,
         file_a=html.escape(os.path.basename(options.results_file_a)),
         file_b=html.escape(os.path.basename(options.results_file_b)),

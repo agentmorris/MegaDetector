@@ -865,6 +865,13 @@ def _process_classification_batch(batch: CropBatch,
         classes = classifications['classes']
         scores = classifications['scores']
 
+        # "classes" and "scores" only contain the top few classes, but geofencing and rollup
+        # need the total score for each genus, family, order, etc., added up over *all*
+        # classes.  The classifier provides those totals in "rollup_scores".
+        assert 'rollup_scores' in classifications, \
+            'No rollup scores found in classifier output, you may need to update the speciesnet package'
+        rollup_scores = classifier.rollup_index.group_by_level(classifications['rollup_scores'])
+
         classification_was_geofenced = False
 
         predicted_class = classes[0]
@@ -880,7 +887,8 @@ def _process_classification_batch(batch: CropBatch,
                 admin1_region=admin1_region,
                 taxonomy_map=taxonomy_map,
                 geofence_map=geofence_map,
-                enable_geofence=True
+                enable_geofence=True,
+                rollup_scores=rollup_scores
             )
 
             geofenced_class, geofenced_score, prediction_source = geofence_result
@@ -904,7 +912,8 @@ def _process_classification_batch(batch: CropBatch,
                 non_blank_threshold=rollup_target_confidence,
                 taxonomy_map=taxonomy_map,
                 geofence_map=geofence_map,
-                enable_geofence=(country is not None)
+                enable_geofence=(country is not None),
+                rollup_scores=rollup_scores
             )
 
             if rollup_result is not None:
