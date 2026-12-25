@@ -262,7 +262,7 @@ def initialize_taxonomy_lookup(force_init=False):
     # Convert everything to lowercase
 
     def convert_df_to_lowercase(df):
-        df = df.applymap(lambda s: s.lower() if isinstance(s, str) else s)
+        df = df.map(lambda s: s.lower() if isinstance(s, str) else s)
         return df
 
     inat_taxonomy = convert_df_to_lowercase(inat_taxonomy)
