@@ -634,7 +634,7 @@ def compare_classification_results(options):
     top_classes_string = ''
     if options.max_confusion_matrix_size is not None:
         n_matrix = len(matrix_classes)
-        top_classes_string = f'(top {n_matrix} classes)'
+        top_classes_string = f'(top {n_matrix} classes) '
 
     if options.job_tag is None:
         job_tag_string = 'Classification comparison'
@@ -647,16 +647,16 @@ def compare_classification_results(options):
 <p>{n_images} images{missing_note}.  A and B assign the same image-level label to
 {n_agree} images ({pct_agree}).</p><p>Detection threshold: {det_threshold}<br/><br/>Classification thresholds:
 {cls_threshold_a} (A), {cls_threshold_b} (B).</p>
-<h2>Per-class agreement</h2>
+<h2 id="per-class-agreement">Per-class agreement</h2>
 <p>Click on a column header to sort.</p>
 <table class="sort"><tr><th>class</th><th>A</th><th>B</th><th>both</th>
 <th>% of A's images where B agrees</th><th>% of B's images where A agrees</th>
 <th>where A says this, B most often says</th><th>where B says this, A most often says</th></tr>
 {class_rows}</table>
-<h2>Disagreement matrix {top_classes_string}(rows A, columns B)</h2>
+<h2 id="disagreement-matrix">Disagreement matrix {top_classes_string}(rows A, columns B)</h2>
 <table class="m"><tr><th></th>{matrix_header}</tr>
 {matrix_rows}</table>
-<h2>All disagreements</h2>
+<h2 id="all-disagreements">All disagreements</h2>
 <table class="sort"><tr><th>images</th><th>A says</th><th>B says</th><th></th></tr>
 {disagreement_rows}</table>""".format(
         job_tag_string=job_tag_string,

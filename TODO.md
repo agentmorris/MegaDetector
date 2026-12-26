@@ -442,45 +442,6 @@ E3
 !maintenance
 
 
-## Remove build dependency on ultralytics-yolov5
-
-We depend on the "ultralytics-yolov5" package (note that this is not "ultralytics" or "yolov5", these are all different packages).  This has been prone to 503 errors during builds, due to a mundane retrieval of a README file for the package description.  This package is not changing; the right long-term solution is to make a copy of this package that I own.  This would also be an opportunity to address the `pkg-resources` deprecation issue.
-
-See `agent-notes/ultralytics-yolov5-dependency` for proposed next steps.
-
-P0
-
-E2
-
-!name[remove-ultralytics-yolov5-build-dependency]
-!maintenance
-!also-see[pkg-resources-deprecation]
-
-
-## pkg_resources deprecation
-
-YOLO5 depends on the [pkg_resources](https://setuptools.pypa.io/en/latest/pkg_resources.html) module, which was deprecated.  This results in the following warning when running MD and/or SpeciesNet:
-
-`/.../site-packages/yolov5/utils/general.py:34: UserWarning: pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html. The pkg_resources package is slated for removal as early as 2025-11-30. Refrain from using this package or pin to Setuptools<81.`
-
-Setuptools is pinned to <82, which makes the warning go away, but isn't a good long-term solution.
-
-pkg_resources isn't used much in the ultralytics-yolov5 package, but it's also not used in an esoteric corner of the package that will never be imported during normal MD use.  Specifically, it's imported in utils/general.py and loggers/__init__.py.  Both would be easy to replace with newer dependencies, but given that the repo from which this package was built is way out of date, and that there are a few other tiny things I'd love to fix anyway (e.g. the NMS timeout issue), the "right" solution might be to create a new package called something like "md-ultralytics-yolov5", fix all the things I want to fix (including the pkg_resources issue), and take a dependency on that.  But that's a hassle, so I won't do that unless this stops working.
-
-Another option is to inject a stand-in into sys.modules['pkg_resources'].
-
-For posterity, the repo from which the [ultralytics-yolov5](https://pypi.org/project/ultralytics-yolov5) package builds is the [AushExcel/yolov5](https://github.com/AyushExel/yolov5) repo.  I created a snapshot of this repo at [agentmorris/ultralytics-yolov5](https://github.com/agentmorris/ultralytics-yolov5).  If this becomes a breaking issue, that's the repo from which I will create a new package.
-
-See `agent-notes/ultralytics-yolov5-dependency` for proposed next steps.
-
-P1
-
-E2
-
-!name[pkg-resources-deprecation]
-!maintenance
-
-
 ## Improve memory efficiency for multicore inference
 
 Right now multi-CPU inference in run_detector_batch loads separate detector instances on each worker.  It's not clear that it's necessary to load the model weights at all, or at least not to *keep* the model weights after initially loading them.  It's also not clear whether a single instance could be shared across all workers.
