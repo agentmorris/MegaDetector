@@ -606,8 +606,9 @@ def _prepare_html_subpages(images_html, output_dir, options=None):
 
     Images whose rendering was bypassed are counted, but not included in the html pages.
 
-    Returns a dictionary mapping category names to image counts, and the set of (non-empty)
-    category names that have no html page because rendering was bypassed for all their images.
+    Returns a tuple of length two: (1) a dictionary mapping category names to image counts, and
+    (2) the set of (non-empty) category names that have no html page because rendering was bypassed
+    for all their images.
     """
 
     if options is None:
