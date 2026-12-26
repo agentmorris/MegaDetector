@@ -113,17 +113,6 @@ E1
 !feature
 
 
-## Allow excluding blanks in postprocessing
-
-Currently when I drive postprocessing via manage_local_batch, I use a somewhat hacky approach to skipping the rendering of blank images, which still leaves empty links to those images.  Instead, allow excluding blanks during process_batch_results.  See the "render_animals_only" variable in manage_local_batch.
-
-P2
-
-E1
-
-!feature
-
-
 ## Taxonomy mapping error
 
 Running this (during the taxonomy mapping process):
