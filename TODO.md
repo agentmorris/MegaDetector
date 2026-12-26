@@ -43,17 +43,13 @@ This page is generated with [Markdown Task Viewer](https://github.com/agentmorri
 # Issues
 
 
-## Remove dependency on ultralytics NMS for ultralytics models
+## Re-enable Mac GH Actions
 
-The [Ultralytics NMS function](https://github.com/ultralytics/ultralytics/blob/main/ultralytics/utils/nms.py) has some significant limitations, most notably it produces incorrect behavior when a non-configurable timeout is exceeded.  I.e., it just bails after ~2 seconds, which can lead to missed objects if random stuff happens on the machine.  Consequently, there is a custom NMS function in pytorch_detector that replaces this for MDv5, MDv1000-redwood, and MDv1000-cedar.  However, the ultralytics models (sorrel, larch) produce output in a different format that is not supported by the custom NMS function, so currently we fall back to the ultralytics NMS implementation for these models.
+Mac runners have become sparsely available on GitHub as of 2026.12, so I'm disabling automatic Mac tests.  If at some point Mac runners become more available, re-enable the relevant tests in .github\workflows\pytest-workflow-macos.yml.
 
-I got to a working nms() function that would support both import formats, but it still requires some cleanup.  The working version was in [archive/misc/pytorch_detector_universal_nms.py](https://github.com/agentmorris/MegaDetector/blob/main/archive/misc/pytorch_detector_universal_nms.py).  This file has since been deleted, and I think it would be easier to re-write than figure out what the state of it was at the time, but it's there in git history if we need it.  After reviving or re-creating this module, it needs to be manually merged into pytorch_detector.py, and tested.
+P2
 
-Fix this, and remove the ultralytics NMS import.  Before removing this item, consider whether the remaining functions that are still imported from the ultralytics/YOLO libraries are worth it, or whether we can (finally) remove those imports.  This is the only significant utility function that is still imported.
-
-P1
-
-E1
+E0
 
 !maintenance
 

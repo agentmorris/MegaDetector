@@ -1,10 +1,12 @@
 name: python tests (mac)
 
+# Automatic Mac testing disabled 2026-12-26, because GitHub's Mac runners are
+# frequently unavailable. To re-enable, uncomment the push/pull_request triggers.
 on:
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
+#  push:
+#    branches: [ main ]
+#  pull_request:
+#    branches: [ main ]
   workflow_dispatch:  # Allows manual triggering from GitHub UI
 
 jobs:
