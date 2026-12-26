@@ -119,6 +119,10 @@ class PostProcessingOptions:
         #: Typically used to preview sets with lots of empties, where you don't want to
         #: subset but also don't want to render 100,000 empty images.
         #:
+        #: The index keeps the original counts and any percentages, but omits the gallery link
+        #: for each bypassed set.  Images in these sets are also left out of classification
+        #: galleries (e.g. "class_deer"), but are still included in the counts for those classes.
+        #:
         #: Example strings that are valid for this option:
         #:
         #: detections, non_detections
@@ -474,7 +478,8 @@ def _render_bounding_boxes(
     Only very preliminary support is provided for ground truth box rendering.
 
     Returns the html info struct for this image in the format that's used for
-    write_html_image_list.
+    write_html_image_list.  If [category_string] is in options.rendering_bypass_sets, no image
+    is written, and the "rendering_bypassed" field in the info struct is True.
 
     :meta private:
     """
@@ -569,6 +574,7 @@ def _render_bounding_boxes(
 
     info = {
         'filename': file_name,
+        'rendering_bypassed': (category_string in options.rendering_bypass_sets),
         'title': display_name,
         'textStyle':\
          'font-family:verdana,arial,calibri;font-size:80%;text-align:left;margin-top:20;margin-bottom:5'
@@ -598,16 +604,23 @@ def _prepare_html_subpages(images_html, output_dir, options=None):
     image_html is a dictionary mapping an html page name (e.g. "detections_animal") to
     a list of image structs friendly to write_html_image_list.
 
-    Returns a dictionary mapping category names to image counts.
+    Images whose rendering was bypassed are counted, but not included in the html pages.
+
+    Returns a dictionary mapping category names to image counts, and the set of (non-empty)
+    category names that have no html page because rendering was bypassed for all their images.
     """
 
     if options is None:
         options = PostProcessingOptions()
 
-    # Count items in each category
+    # Count items in each category, and find categories with nothing to show
     image_counts = {}
-    for category_string, image_this_category in images_html.items():
-        image_counts[category_string] = len(image_this_category)
+    bypassed_categories = set()
+    for category_string, images_this_category in images_html.items():
+        image_counts[category_string] = len(images_this_category)
+        if (len(images_this_category) > 0) and \
+            all(im['rendering_bypassed'] for im in images_this_category):
+            bypassed_categories.add(category_string)
 
     # Optionally sort by filename before writing to html
     if options.html_sort_order == 'filename':
@@ -645,6 +658,9 @@ def _prepare_html_subpages(images_html, output_dir, options=None):
     # category_string will be, e.g., "detections", "non-detections", "class_coyote"
     for category_string, images_this_category in images_html.items():
 
+        # Don't refer to images we didn't render
+        images_this_category = [im for im in images_this_category if not im['rendering_bypassed']]
+
         html_image_list_options = {}
         html_image_list_options['maxFiguresPerHtmlFile'] = options.max_figures_per_html_file
         html_image_list_options['headerHtml'] = '<h1>{}</h1>'.format(category_string.upper())
@@ -662,7 +678,7 @@ def _prepare_html_subpages(images_html, output_dir, options=None):
 
     # ...for each HTML page
 
-    return image_counts
+    return image_counts, bypassed_categories
 
 # ..._prepare_html_subpages()
 
@@ -1577,7 +1593,7 @@ def process_batch_results(options):
                 images_html[assignment[0]].append(assignment[1])
 
         # Prepare the individual html image files
-        image_counts = _prepare_html_subpages(images_html, output_dir, options)
+        image_counts, bypassed_categories = _prepare_html_subpages(images_html, output_dir, options)
 
         print('{} images rendered (of {})'.format(image_rendered_count,image_count))
 
@@ -1585,11 +1601,20 @@ def process_batch_results(options):
         all_tp_count = image_counts['tp'] + image_counts['tpc'] + image_counts['tpi']
         total_count = all_tp_count + image_counts['tn'] + image_counts['fp'] + image_counts['fn']
 
-        classification_detection_results = """&nbsp;&nbsp;&nbsp;&nbsp;<a href="tpc.html">with all correct top-1 predictions (TPC)</a> ({})<br/>
-           &nbsp;&nbsp;&nbsp;&nbsp;<a href="tpi.html">with one or more incorrect top-1 prediction (TPI)</a> ({})<br/>
-           &nbsp;&nbsp;&nbsp;&nbsp;<a href="tp.html">without classification evaluation</a><sup>*</sup> ({})<br/>""".format(
+        def format_result_type(result_type,label):
+            # There is no gallery to link to if we bypassed rendering for this result type
+            if result_type in options.rendering_bypass_sets:
+                return label
+            return '<a href="{}.html">{}</a>'.format(result_type,label)
+
+        classification_detection_results = """&nbsp;&nbsp;&nbsp;&nbsp;{} ({})<br/>
+           &nbsp;&nbsp;&nbsp;&nbsp;{} ({})<br/>
+           &nbsp;&nbsp;&nbsp;&nbsp;{}<sup>*</sup> ({})<br/>""".format(
+            format_result_type('tpc','with all correct top-1 predictions (TPC)'),
             image_counts['tpc'],
+            format_result_type('tpi','with one or more incorrect top-1 prediction (TPI)'),
             image_counts['tpi'],
+            format_result_type('tp','without classification evaluation'),
             image_counts['tp']
         )
 
@@ -1614,19 +1639,23 @@ def process_batch_results(options):
         <h3>Sample images</h3>
         <div class="contentdiv">
         <p>A sample of {} images, annotated with detections above confidence {}.</p>
-        <a href="tp.html">True positives (TP)</a> ({}) ({:0.1%})<br/>
+        {} ({}) ({:0.1%})<br/>
         CLASSIFICATION_PLACEHOLDER_1
-        <a href="tn.html">True negatives (TN)</a> ({}) ({:0.1%})<br/>
-        <a href="fp.html">False positives (FP)</a> ({}) ({:0.1%})<br/>
-        <a href="fn.html">False negatives (FN)</a> ({}) ({:0.1%})<br/>
+        {} ({}) ({:0.1%})<br/>
+        {} ({}) ({:0.1%})<br/>
+        {} ({}) ({:0.1%})<br/>
         CLASSIFICATION_PLACEHOLDER_2
         </div>
         """.format(
             style_header,job_name_string,model_version_string,
             image_count, confidence_threshold_string,
+            format_result_type('tp','True positives (TP)'),
             all_tp_count, all_tp_count/total_count,
+            format_result_type('tn','True negatives (TN)'),
             image_counts['tn'], image_counts['tn']/total_count,
+            format_result_type('fp','False positives (FP)'),
             image_counts['fp'], image_counts['fp']/total_count,
+            format_result_type('fn','False negatives (FN)'),
             image_counts['fn'], image_counts['fn']/total_count
         )
 
@@ -1681,7 +1710,11 @@ def process_batch_results(options):
                 cname_print_string = cname
                 if len(cname_print_string) == 0:
                     cname_print_string = '[no name available]'
-                index_page += '<a href="class_{0}.html">{0}</a> ({1})<br>'.format(
+                if 'class_{}'.format(cname) in bypassed_categories:
+                    class_format_string = '{0} ({1})<br>'
+                else:
+                    class_format_string = '<a href="class_{0}.html">{0}</a> ({1})<br>'
+                index_page += class_format_string.format(
                     cname_print_string,
                     len(images_html['class_{}'.format(cname)]))
             index_page += '</div>'
@@ -1849,7 +1882,7 @@ def process_batch_results(options):
                 images_html[assignment[0]].append(assignment[1])
 
         # Prepare the individual html image files
-        image_counts = _prepare_html_subpages(images_html, output_dir, options)
+        image_counts, bypassed_categories = _prepare_html_subpages(images_html, output_dir, options)
 
         if image_rendered_count == 0:
             seconds_per_image = 0.0
@@ -1943,8 +1976,8 @@ def process_batch_results(options):
                 image_fraction = image_count / total_images
 
             # Write the line item for this category, including a link only if the
-            # category is non-empty
-            if image_count == 0:
+            # category is non-empty and we didn't bypass rendering
+            if (image_count == 0) or (result_set_name in options.rendering_bypass_sets):
                 index_page += '{} ({}, {:.1%})<br/>\n'.format(
                     label,image_count,image_fraction)
             else:
@@ -2026,8 +2059,11 @@ def process_batch_results(options):
                         cname_print_string = cname.lower()
                         if len(cname_print_string) == 0:
                             cname_print_string = '[no name available]'
-                        index_page += '<a href="{}.html">{}</a> ({})<br/>\n'.format(
-                            html_filename_base, cname_print_string, ccount)
+                        if 'class_{}'.format(cname) in bypassed_categories:
+                            index_page += '{} ({})<br/>\n'.format(cname_print_string, ccount)
+                        else:
+                            index_page += '<a href="{}.html">{}</a> ({})<br/>\n'.format(
+                                html_filename_base, cname_print_string, ccount)
 
                 # ...for every category in this sort weight group
 
