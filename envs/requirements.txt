@@ -26,7 +26,7 @@ pytest
 # Not imported directly, but required to de-serialize some models
 dill
 
---extra-index-url https://download.pytorch.org/whl/cu130
+--extra-index-url https://download.pytorch.org/whl/cu132
 torch >= 2.0
 torchvision >=0.15.0
 
@@ -39,16 +39,16 @@ torchvision >=0.15.0
 #
 # albumentations>=1.0.3
 
-# "ultralytics-yolov5" is the frozen-in-time YOLOv5:
+# "megadetector-yolov5" is the frozen-in-time YOLOv5:
 #
-# https://pypi.org/project/ultralytics-yolov5/
+# https://pypi.org/project/megadetector-yolov5/
 #
 # ...which is different than "pip install yolov5", which installs:
 #
 # https://pypi.org/project/yolov5/
 #
 # Make sure this appears *after* the torch installation
-ultralytics-yolov5 == 0.1.1
+megadetector-yolov5 >= 0.1.2
 
 # "yolov9-pip" is the frozen-in-time YOLOv9:
 #

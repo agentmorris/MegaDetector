@@ -135,7 +135,7 @@ If you have an Nvidia GPU and you see "GPU available: False", your GPU environme
 
 ```bash
 mamba activate megadetector
-pip install torch torchvision --upgrade --force-reinstall --index-url https://download.pytorch.org/whl/cu118
+pip install torch torchvision --upgrade --force-reinstall --index-url https://download.pytorch.org/whl/cu128
 ```
 
 If that doesn't help, see the section below called "[using a gpu](#using-a-gpu)".
@@ -186,7 +186,7 @@ If you see "No GPUs reported by PyTorch", you may need to take an extra step.  I
 
 ```bash
 mamba activate megadetector
-pip install torch torchvision --upgrade --force-reinstall --index-url https://download.pytorch.org/whl/cu118
+pip install torch torchvision --upgrade --force-reinstall --index-url https://download.pytorch.org/whl/cu128
 ```
 
 Then try running the test script again:

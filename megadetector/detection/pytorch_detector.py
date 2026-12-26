@@ -32,23 +32,6 @@ from megadetector.utils.ct_utils import is_running_in_gha
 from megadetector.utils import ct_utils
 import torchvision
 
-# We support a few ways of accessing the YOLOv5 dependencies:
-#
-# * The standard configuration as of 2023.09 expects that the YOLOv5 repo is checked
-#   out and on the PYTHONPATH (import utils)
-#
-# * Supported but non-default (used for PyPI packaging):
-#
-#   pip install ultralytics-yolov5
-#
-# * Works, but not supported:
-#
-#   pip install yolov5
-#
-# * Unfinished:
-#
-#   pip install ultralytics
-
 yolo_model_type_imported = None
 
 def _get_model_type_for_model(model_file,
@@ -364,9 +347,9 @@ def _initialize_yolo_imports(model_type='yolov5',
             # print('yolov9 module import failed: {}'.format(e))
             # print(traceback.format_exc())
             print('\n\n*****\nIt looks like you are trying to run a model that requires the yolov9pip package, '
-                  'but the yolov9pip package is not installed.  Nothing is wrong, this package is '
+                  'but the yolov9pip package could not be imported.  Nothing is wrong, this package is '
                   'just not installed by default with the MegaDetector Python package.  Run '
-                  '"pip install yolov9pip" to install it, and try again.\n*****\n\n')
+                  '\'pip install yolov9pip "setuptools<82"\' to install it, and try again.\n*****\n\n')
             raise
 
     # If we haven't succeeded yet, import from the ultralytics package
