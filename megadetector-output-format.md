@@ -190,4 +190,4 @@ When the detector model detects no animal (or person or vehicle), the confidence
 
 ## Classifier outputs
 
-After a classifier is applied, each tuple in a `classifications` list represents `[species, confidence]`. They must be listed in descending order by confidence. The species categories should be interpreted using the `classification_categories` dictionary.  Keys in `classification_categories` will always be non-negative integers formatted as strings.
+After a classifier is applied, each tuple in a `classifications` list represents `[species, confidence]`. They must be listed in descending order by confidence. The species categories should be interpreted using the `classification_categories` dictionary.  Keys in `classification_categories` will always be non-negative integers formatted as strings. `classifications` can be an empty list, but it can't be None.

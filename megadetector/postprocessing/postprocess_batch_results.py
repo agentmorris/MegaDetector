@@ -949,7 +949,9 @@ def _render_image_no_gt(file_info,
             if det['conf'] < detection_threshold:
                 continue
 
-            if det.get('classifications') and category_string != 'non_detections':
+            if ('classifications' in det) and \
+               (len(det['classifications']) > 0) and \
+               (category_string != 'non_detections'):
 
                 # This is a list of [class,confidence] pairs, sorted by classification confidence
                 classifications = det['classifications']
@@ -1276,7 +1278,7 @@ def process_batch_results(options):
         print('Trimmed detection results to {} files'.format(len(detector_files)))
 
 
-    ##%% Prepare for rendering
+    ##%% (Optionally) sample from the full set of images
 
     def sample_images(images):
         if (options.num_images_to_sample is None) or (options.num_images_to_sample <= 0):
@@ -1336,6 +1338,7 @@ def process_batch_results(options):
 
         # Don't include ambiguous/unknown ground truth in precision/recall analysis
         b_valid_ground_truth = gt_detections >= 0.0
+
         if not b_valid_ground_truth.any():
             raise ValueError('No matched images have positive or negative ground truth')
 
@@ -1532,8 +1535,7 @@ def process_batch_results(options):
 
         ##%% Sampling
 
-        # Only sample images that can be assigned to a result category. Otherwise
-        # unknown or ambiguous labels can use up the entire sample.
+        # Only sample images that can be assigned to a result category.
         images_to_visualize = sample_images(detections_df.loc[b_valid_ground_truth])
 
         # Accumulate html image structs (in the format expected by write_html_image_list)
@@ -1684,8 +1686,11 @@ def process_batch_results(options):
             <p><strong>Precision/recall summary for all {} images</strong></p><img src="{}"><br/>
             </div>
             """.format(
-                confidence_threshold_string, precision_at_confidence_threshold, recall_at_confidence_threshold,
-                len(gt_detections_pr), pr_figure_relative_filename
+                confidence_threshold_string,
+                precision_at_confidence_threshold,
+                recall_at_confidence_threshold,
+                len(gt_detections_pr),
+                pr_figure_relative_filename
            )
 
         if len(classifier_accuracies) > 0:
@@ -2121,7 +2126,7 @@ def process_batch_results(options):
                 for im in d['images']:
                     if 'detections' in im and im['detections'] is not None:
                         for det in im['detections']:
-                            if det.get('classifications'):
+                            if ('classifications' in det) and (len(det['classifications']) > 0):
                                 class_id = det['classifications'][0][0]
                                 class_conf = det['classifications'][0][1]
                                 if class_conf < options.classification_confidence_threshold:
