@@ -703,7 +703,7 @@ def render_detection_bounding_boxes(detections,
                     assert len(displayed_label) == 1
                     displayed_label[0] += ' ' + custom_string
 
-            if ('classifications' in detection) and len(detection['classifications']) > 0:
+            if detection.get('classifications'):
 
                 classifications = detection['classifications']
 

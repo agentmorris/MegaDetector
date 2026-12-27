@@ -949,8 +949,7 @@ def _render_image_no_gt(file_info,
             if det['conf'] < detection_threshold:
                 continue
 
-            if ('classifications' in det) and (len(det['classifications']) > 0) and \
-                (category_string != 'non_detections'):
+            if det.get('classifications') and category_string != 'non_detections':
 
                 # This is a list of [class,confidence] pairs, sorted by classification confidence
                 classifications = det['classifications']
@@ -1277,14 +1276,13 @@ def process_batch_results(options):
         print('Trimmed detection results to {} files'.format(len(detector_files)))
 
 
-    ##%% (Optionally) sample from the full set of images
+    ##%% Prepare for rendering
 
-    images_to_visualize = detections_df
-
-    if (options.num_images_to_sample is not None) and (options.num_images_to_sample > 0):
-        images_to_visualize = images_to_visualize.sample(
-            n=min(options.num_images_to_sample, len(images_to_visualize)),
-            random_state=options.sample_seed)
+    def sample_images(images):
+        if (options.num_images_to_sample is None) or (options.num_images_to_sample <= 0):
+            return images
+        return images.sample(n=min(options.num_images_to_sample, len(images)),
+                             random_state=options.sample_seed)
 
     output_html_file = ''
 
@@ -1338,6 +1336,8 @@ def process_batch_results(options):
 
         # Don't include ambiguous/unknown ground truth in precision/recall analysis
         b_valid_ground_truth = gt_detections >= 0.0
+        if not b_valid_ground_truth.any():
+            raise ValueError('No matched images have positive or negative ground truth')
 
         p_detection_pr = p_detection[b_valid_ground_truth]
         gt_detections_pr = (gt_detections[b_valid_ground_truth] == 1.)
@@ -1412,7 +1412,7 @@ def process_batch_results(options):
             image = ground_truth_indexed_db.image_id_to_image[image_id]
             detections = detections_df['detections'].iloc[i_detection]
             pred_class_ids = [det['classifications'][0][0] \
-                for det in detections if 'classifications' in det.keys()]
+                for det in detections if det.get('classifications')]
             pred_classnames = [classification_categories[pd] for pd in pred_class_ids]
 
             # If this image has classification predictions, and an unambiguous class
@@ -1532,8 +1532,9 @@ def process_batch_results(options):
 
         ##%% Sampling
 
-        # Sample true/false positives/negatives with correct/incorrect top-1
-        # classification and render to html
+        # Only sample images that can be assigned to a result category. Otherwise
+        # unknown or ambiguous labels can use up the entire sample.
+        images_to_visualize = sample_images(detections_df.loc[b_valid_ground_truth])
 
         # Accumulate html image structs (in the format expected by write_html_image_list)
         # for each category, e.g. 'tp', 'fp', ..., 'class_bird', ...
@@ -1684,7 +1685,7 @@ def process_batch_results(options):
             </div>
             """.format(
                 confidence_threshold_string, precision_at_confidence_threshold, recall_at_confidence_threshold,
-                len(detections_df), pr_figure_relative_filename
+                len(gt_detections_pr), pr_figure_relative_filename
            )
 
         if len(classifier_accuracies) > 0:
@@ -1758,6 +1759,8 @@ def process_batch_results(options):
     else:
 
         ##%% Sample detections/non-detections
+
+        images_to_visualize = sample_images(detections_df)
 
         # Accumulate html image structs (in the format expected by write_html_image_list)
         # for each category
@@ -2118,7 +2121,7 @@ def process_batch_results(options):
                 for im in d['images']:
                     if 'detections' in im and im['detections'] is not None:
                         for det in im['detections']:
-                            if ('classifications' in det) and (len(det['classifications']) > 0):
+                            if det.get('classifications'):
                                 class_id = det['classifications'][0][0]
                                 class_conf = det['classifications'][0][1]
                                 if class_conf < options.classification_confidence_threshold:
