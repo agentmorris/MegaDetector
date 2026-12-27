@@ -42,7 +42,7 @@ import numpy as np
 import humanfriendly
 import pandas as pd
 
-from sklearn.metrics import precision_recall_curve, confusion_matrix, average_precision_score
+from sklearn.metrics import precision_recall_curve, average_precision_score, precision_recall_fscore_support
 from tqdm import tqdm
 
 from megadetector.visualization import visualization_utils as vis_utils
@@ -767,6 +767,27 @@ def _has_positive_detection(detections,options,detection_categories):
     return found_positive_detection
 
 
+def _detection_metrics_at_threshold(gt_detections, detection_lists, options, detection_categories):
+    """
+    Compute precision, recall and F1 using the same positives as the image previews.
+
+    Args:
+        gt_detections (array-like): one boolean ground truth label per image
+        detection_lists (iterable): detection lists in the same order as the labels
+        options (PostProcessingOptions): settings for the image previews
+        detection_categories (dict): mapping from category IDs to names
+
+    Returns:
+        tuple: precision, recall and F1, with zero for undefined scores
+    """
+
+    predictions = [_has_positive_detection(detections, options, detection_categories)
+                   for detections in detection_lists]
+    precision, recall, f1, _ = precision_recall_fscore_support(
+        gt_detections, predictions, average='binary', zero_division=0)
+    return precision, recall, f1
+
+
 def _render_image_no_gt(file_info,
                         detection_categories_to_results_name,
                         detection_categories,
@@ -1358,16 +1379,10 @@ def process_batch_results(options):
         print('Precision at {:.1%} recall: {:.1%}'.format(options.target_recall,
                                                           precision_at_target_recall))
 
-        cm_predictions = np.array(p_detection_pr) > options.confidence_threshold
-        cm = confusion_matrix(gt_detections_pr, cm_predictions, labels=[False,True])
-
-        # Flatten the confusion matrix
-        tn, fp, fn, tp = cm.ravel()
-
-        precision_at_confidence_threshold = tp / (tp + fp)
-        recall_at_confidence_threshold = tp / (tp + fn)
-        f1 = 2.0 * (precision_at_confidence_threshold * recall_at_confidence_threshold) / \
-            (precision_at_confidence_threshold + recall_at_confidence_threshold)
+        precision_at_confidence_threshold, recall_at_confidence_threshold, f1 = \
+            _detection_metrics_at_threshold(gt_detections_pr,
+                                            detections_df.loc[b_valid_ground_truth, 'detections'],
+                                            options, detection_categories)
 
         print('At a confidence threshold of {:.1%}, precision={:.1%}, recall={:.1%}, f1={:.1%}'.format(
                 options.confidence_threshold, precision_at_confidence_threshold,
@@ -2285,3 +2300,37 @@ def main(): # noqa
 
 if __name__ == '__main__':
     main()
+
+
+#%% Tests
+
+def test_detection_metrics_at_threshold():
+    """
+    Check that scores at the threshold count as detections, but empty frames never do.
+    """
+
+    options = PostProcessingOptions()
+    categories = {'1': 'animal'}
+    options.confidence_threshold = 0.5
+    tied = [{'category': '1', 'conf': 0.5}]
+    higher = [{'category': '1', 'conf': 0.7}]
+    metrics = _detection_metrics_at_threshold(
+        [True, True, False, False], [higher, tied, tied, []], options, categories)
+    assert np.allclose(metrics, (2 / 3, 1, 0.8)), \
+        'Scores at the cutoff should count as detections'
+
+    metrics = _detection_metrics_at_threshold(
+        [True, False], [[], higher], options, categories)
+    assert np.allclose(metrics, (0, 0, 0)), \
+        'A missed animal and a false alarm should give zero F1'
+
+    metrics = _detection_metrics_at_threshold(
+        [True, False], [[], []], options, categories)
+    assert np.allclose(metrics, (0, 0, 0)), \
+        'No detections should give zero scores'
+
+    options.confidence_threshold = 0.0
+    metrics = _detection_metrics_at_threshold(
+        [True, False], [[{'category': '1', 'conf': 0.0}], []], options, categories)
+    assert np.allclose(metrics, (1, 1, 1)), \
+        'An empty detection list should stay negative at zero'
