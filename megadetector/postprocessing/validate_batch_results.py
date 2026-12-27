@@ -227,7 +227,10 @@ def validate_batch_results(json_filename,options=None):
 
                     detection_category_id_to_count[det['category']] += 1
 
-                    if 'classifications' in det and det['classifications'] is not None:
+                    if 'classifications' in det:
+
+                        assert det['classifications'] is not None, \
+                            'None-valued classifications present for {}'.format(file)
 
                         for c in det['classifications']:
 
