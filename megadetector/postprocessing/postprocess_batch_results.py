@@ -949,8 +949,7 @@ def _render_image_no_gt(file_info,
             if det['conf'] < detection_threshold:
                 continue
 
-            if ('classifications' in det) and (len(det['classifications']) > 0) and \
-                (category_string != 'non_detections'):
+            if det.get('classifications') and category_string != 'non_detections':
 
                 # This is a list of [class,confidence] pairs, sorted by classification confidence
                 classifications = det['classifications']
@@ -2118,7 +2117,7 @@ def process_batch_results(options):
                 for im in d['images']:
                     if 'detections' in im and im['detections'] is not None:
                         for det in im['detections']:
-                            if ('classifications' in det) and (len(det['classifications']) > 0):
+                            if det.get('classifications'):
                                 class_id = det['classifications'][0][0]
                                 class_conf = det['classifications'][0][1]
                                 if class_conf < options.classification_confidence_threshold:
