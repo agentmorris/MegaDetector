@@ -176,8 +176,8 @@ def get_expected_results_filename(model_string='mdv5a',
         options (MDTestOptions, optional): additional control flow options
 
     Returns:
-        str: relative filename of the results file we should use (within the test
-        data zipfile)
+        str: reference filename within the test data zipfile, or its absolute
+        path if a scratch directory was provided
     """
 
     if augment:
@@ -193,7 +193,8 @@ def get_expected_results_filename(model_string='mdv5a',
         fn = '{}-{}-{}.json'.format(model_string,test_type,aug_string)
 
     if options is not None and options.scratch_dir is not None:
-        fn = os.path.join(options.scratch_dir,fn)
+        # compare_results() resolves relative paths against the scratch directory.
+        fn = os.path.abspath(os.path.join(options.scratch_dir,fn))
 
     return fn
 
@@ -880,11 +881,21 @@ def run_python_tests(options):
 
     ## Make sure our tests are doing what we think they're doing
 
-    from megadetector.detection import pytorch_detector
+    from megadetector.detection import pytorch_detector, run_detector
 
     # We're not actually going to set a non-default compatibility mode, we're just
     # going to make sure that a dummy string is correctly picked up.
     pytorch_detector.require_non_default_compatibility_mode = True
+
+    # The test package includes separate reference results for these models.
+    # Keep using MDv5a as the reference for other model files.
+    model_version = run_detector.get_detector_version_from_model_file(options.default_model)
+    if model_version in ('v5b.0.0','v5b.0.1'):
+        reference_model = 'mdv5b'
+    elif model_version == 'v1000.0.0-redwood':
+        reference_model = 'mdv1000-redwood'
+    else:
+        reference_model = 'mdv5a'
 
 
     if not options.skip_image_tests:
@@ -900,7 +911,6 @@ def run_python_tests(options):
 
         print('\n** Running MD on a single image (module) **\n')
 
-        from megadetector.detection import run_detector
         from megadetector.visualization import visualization_utils as vis_utils # noqa
         image_fn = os.path.join(options.scratch_dir,options.test_images[0])
         model = run_detector.load_detector(options.default_model,
@@ -935,7 +945,7 @@ def run_python_tests(options):
         validate_batch_results(inference_output_file)
 
         # Verify value correctness
-        expected_results_file = get_expected_results_filename(options=options)
+        expected_results_file = get_expected_results_filename(model_string=reference_model,options=options)
         compare_results(inference_output_file,expected_results_file,options)
 
 
@@ -967,7 +977,6 @@ def run_python_tests(options):
                                   relative_path_base=image_folder,
                                   detector_file=options.default_model)
 
-        expected_results_file = get_expected_results_filename(options=options)
         compare_results(inference_output_file_batch,expected_results_file,options)
 
 
@@ -1048,22 +1057,30 @@ def run_python_tests(options):
 
         ## Run and verify again with augmentation enabled
 
-        print('\n** Running MD on images with augmentation (module) **\n')
-
-        inference_output_file_augmented = insert_before_extension(inference_output_file,'augmented')
-        results = load_and_run_detector_batch(options.default_model,
-                                              image_file_names,
-                                              quiet=True,
-                                              augment=True,
-                                              detector_options=copy(options.detector_options))
-        _ = write_results_to_file(results,
-                                  inference_output_file_augmented,
-                                  relative_path_base=image_folder,
-                                  detector_file=options.default_model)
-
         expected_results_file_augmented = \
-            get_expected_results_filename(augment=True,options=options)
-        compare_results(inference_output_file_augmented,expected_results_file_augmented,options)
+            get_expected_results_filename(model_string=reference_model,augment=True,options=options)
+
+        # On a CPU, load_and_run_detector_batch() reduces the batch size to 1.
+        batch_sizes = [1]
+        if (options.alternative_batch_size > 1) and is_gpu_available(verbose=False):
+            batch_sizes.append(options.alternative_batch_size)
+
+        for batch_size in batch_sizes:
+            print('\n** Running MD on images with augmentation and batch size {} (module) **\n'.format(batch_size))
+
+            suffix = 'augmented' if batch_size == 1 else 'augmented_batch'
+            inference_output_file_augmented = insert_before_extension(inference_output_file,suffix)
+            results = load_and_run_detector_batch(options.default_model,
+                                                  image_file_names,
+                                                  quiet=True,
+                                                  augment=True,
+                                                  batch_size=batch_size,
+                                                  detector_options=copy(options.detector_options))
+            _ = write_results_to_file(results,
+                                      inference_output_file_augmented,
+                                      relative_path_base=image_folder,
+                                      detector_file=options.default_model)
+            compare_results(inference_output_file_augmented,expected_results_file_augmented,options)
 
 
         ## Postprocess results
@@ -1231,7 +1248,7 @@ def run_python_tests(options):
         ## Verify results
 
         expected_results_file = \
-            get_expected_results_filename(test_type='video',options=options)
+            get_expected_results_filename(model_string=reference_model,test_type='video',options=options)
         assert os.path.isfile(expected_results_file)
 
         from copy import deepcopy
