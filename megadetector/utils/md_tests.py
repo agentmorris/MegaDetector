@@ -1223,6 +1223,7 @@ def run_python_tests(options):
         video_options.model_file = options.default_model
         video_options.input_video_file = os.path.join(options.scratch_dir,'md-test-images')
         video_options.output_json_file = os.path.join(options.scratch_dir,'video_folder_output.json')
+        video_options.use_image_queue = False
         video_options.recursive = True
         video_options.verbose = True
         video_options.json_confidence_threshold = DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
@@ -1480,9 +1481,9 @@ def run_cli_tests(options):
         cmd_results = execute_and_print(cmd)
 
 
-        ## Run inference on a folder
+        ## Run inference on a folder without the image queue
 
-        print('\n** Running MD on a folder (CLI) **\n')
+        print('\n** Running MD on a folder without the image queue (CLI) **\n')
 
         image_folder = os.path.join(options.scratch_dir,'md-test-images')
         assert os.path.isdir(image_folder), 'Test image folder {} is not available'.format(image_folder)
@@ -1498,6 +1499,7 @@ def run_cli_tests(options):
 
         base_cmd = cmd
 
+        cmd += ' --no_use_image_queue'
         cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
         cmd_results = execute_and_print(cmd)
 
@@ -1507,7 +1509,7 @@ def run_cli_tests(options):
         print('\n** Running MD on a folder (with a batch size > 1) (CLI) **\n')
 
         batch_string = ' --batch_size {}'.format(options.alternative_batch_size)
-        cmd = base_cmd + batch_string
+        cmd = base_cmd + ' --no_use_image_queue' + batch_string
         inference_output_file_batch = insert_before_extension(inference_output_file,'batch')
         cmd = cmd.replace(inference_output_file,inference_output_file_batch)
         cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
@@ -1523,29 +1525,13 @@ def run_cli_tests(options):
         compare_results(inference_output_file,inference_output_file_batch,batch_options)
 
 
-        ## Run again with the image queue enabled
-
-        print('\n** Running MD on a folder (with image queue but consumer-side preprocessing) (CLI) **\n')
-
-        cmd = base_cmd + ' --use_image_queue'
-        inference_output_file_queue = insert_before_extension(inference_output_file,'queue')
-        cmd = cmd.replace(inference_output_file,inference_output_file_queue)
-        cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
-        cmd_results = execute_and_print(cmd)
-
-        assert output_files_are_identical(fn1=inference_output_file,
-                                          fn2=inference_output_file_queue,
-                                          verbose=True)
-
-
         ## Run again with the image queue and worker-side preprocessing enabled
 
         print('\n** Running MD on a folder (with image queue and worker-side preprocessing) (CLI) **\n')
 
-        cmd = base_cmd + ' --use_image_queue --preprocess_on_image_queue'
         inference_output_file_preprocess_queue = \
             insert_before_extension(inference_output_file,'preprocess_queue')
-        cmd = cmd.replace(inference_output_file,inference_output_file_preprocess_queue)
+        cmd = base_cmd.replace(inference_output_file,inference_output_file_preprocess_queue)
         cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
         cmd_results = execute_and_print(cmd)
 
@@ -1558,7 +1544,7 @@ def run_cli_tests(options):
 
         print('\n** Running MD on a folder (with image queue but no worker-side preprocessing) (CLI) **\n')
 
-        cmd = base_cmd + ' --use_image_queue'
+        cmd = base_cmd + ' --no_preprocess_on_image_queue'
         inference_output_file_no_preprocess_queue = \
             insert_before_extension(inference_output_file,'no_preprocess_queue')
         cmd = cmd.replace(inference_output_file,inference_output_file_no_preprocess_queue)
@@ -1649,12 +1635,12 @@ def run_cli_tests(options):
                                           verbose=True)
 
 
-        ## Run again with "modern" postprocessing, make sure the results are *not* the same as classic
+        ## Run again with "modern" preprocessing, make sure the results are *not* the same as classic
 
         print('\n** Running MD on a folder (with modern preprocessing) (CLI) **\n')
 
         inference_output_file_modern = insert_before_extension(inference_output_file,'modern')
-        cmd = base_cmd
+        cmd = base_cmd + ' --no_use_image_queue'
         cmd = cmd.replace(inference_output_file,inference_output_file_modern)
         cmd += ' --detector_options {}'.format(dict_to_kvp_list({'compatibility_mode':'modern'}))
         cmd_results = execute_and_print(cmd)
@@ -1664,14 +1650,14 @@ def run_cli_tests(options):
                                               verbose=True)
 
 
-        ## Run again with "modern" postprocessing and worker-side preprocessing,
+        ## Run again with "modern" preprocessing on the image queue,
         ## make sure the results are the same as modern.
 
         print('\n** Running MD on a folder (with worker-side modern preprocessing) (CLI) **\n')
 
-        inference_output_file_modern_worker_preprocessing = insert_before_extension(inference_output_file,'modern')
-        cmd = base_cmd + ' --use_image_queue --preprocess_on_image_queue'
-        cmd = cmd.replace(inference_output_file,inference_output_file_modern_worker_preprocessing)
+        inference_output_file_modern_worker_preprocessing = \
+            insert_before_extension(inference_output_file,'modern_queue')
+        cmd = base_cmd.replace(inference_output_file,inference_output_file_modern_worker_preprocessing)
         cmd += ' --detector_options {}'.format(dict_to_kvp_list({'compatibility_mode':'modern'}))
         cmd_results = execute_and_print(cmd)
 
@@ -1921,7 +1907,7 @@ def run_cli_tests(options):
         cmd += ' --recursive'
         cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
 
-        cmd_results = execute_and_print(cmd)
+        cmd_results = execute_and_print(cmd + ' --no_use_image_queue')
 
 
         ## Video test (frame queue)
