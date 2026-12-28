@@ -888,6 +888,7 @@ def run_python_tests(options):
     if not options.skip_image_tests:
 
         from megadetector.utils import path_utils # noqa
+        from megadetector.utils.path_utils import insert_before_extension
         image_folder = os.path.join(options.scratch_dir,'md-test-images')
         assert os.path.isdir(image_folder), 'Test image folder {} is not available'.format(image_folder)
         inference_output_file = os.path.join(options.scratch_dir,'folder_inference_output.json')
@@ -944,12 +945,45 @@ def run_python_tests(options):
             return
 
 
+        ## Check MDv5a at smaller and larger image sizes
+
+        if run_detector.get_detector_version_from_model_file(options.default_model) in ('v5a.0.0','v5a.0.1'):
+
+            # On a CPU, load_and_run_detector_batch() reduces the batch size to 1.
+            batch_sizes = [1,2] if is_gpu_available(verbose=False) else [1]
+            for image_size in (960,1600):
+
+                reference_file = insert_before_extension(
+                    get_expected_results_filename(),str(image_size),separator='-')
+
+                # Older versions of the test package don't have these references.
+                if not os.path.isfile(os.path.join(options.scratch_dir,reference_file)):
+                    print('Warning: skipping image size {}, missing {}'.format(image_size,reference_file))
+                    continue
+
+                for batch_size in batch_sizes:
+                    print('\n** Running MD at image size {} with batch size {} (module) **\n'.format(
+                        image_size,batch_size))
+                    suffix = 'size_{}_batch_{}'.format(image_size,batch_size)
+                    output_file = insert_before_extension(inference_output_file,suffix)
+                    # Use the MDv5a display threshold for these references. At 1600, OpenCV
+                    # 4 and 5 disagree about a low-confidence box on the Serengeti image.
+                    results = load_and_run_detector_batch(
+                        options.default_model,image_file_names,
+                        image_size=image_size,batch_size=batch_size,quiet=True,
+                        confidence_threshold=run_detector.DEFAULT_RENDERING_CONFIDENCE_THRESHOLD,
+                        detector_options=copy(options.detector_options))
+                    _ = write_results_to_file(results,output_file,
+                                              relative_path_base=image_folder,
+                                              detector_file=options.default_model)
+                    compare_results(output_file,reference_file,options)
+
+
         ## Run again with a batch size > 1
 
         print('\n** Running MD on a folder of images with batch size > 1 (module) **\n')
 
         from megadetector.detection.run_detector_batch import load_and_run_detector_batch,write_results_to_file
-        from megadetector.utils.path_utils import insert_before_extension
 
         inference_output_file_batch = insert_before_extension(inference_output_file,'batch')
         from megadetector.detection import run_detector_batch
