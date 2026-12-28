@@ -20,6 +20,7 @@ since much of what it tries to test is, e.g., imports.
 
 import os
 import json
+import math
 import glob
 import sys
 import tempfile
@@ -602,12 +603,13 @@ def compare_results(inference_output_file,
 
     if not options.warning_mode:
 
-        assert max_conf_error <= options.max_conf_error, \
+        # E.g., 0.219 - 0.209 is slightly larger than 0.01 in floating point.
+        assert (max_conf_error <= options.max_conf_error) or math.isclose(max_conf_error,options.max_conf_error), \
             'Confidence error {} is greater than allowable ({}), on file:\n{} ({},{})'.format(
                 max_conf_error,options.max_conf_error,max_conf_error_file,
                 inference_output_file,expected_results_file)
 
-        assert max_coord_error <= options.max_coord_error, \
+        assert (max_coord_error <= options.max_coord_error) or math.isclose(max_coord_error,options.max_coord_error), \
             'Coord error {} is greater than allowable ({}), on file:\n{} ({},{})'.format(
                 max_coord_error,options.max_coord_error,max_coord_error_file,
                 inference_output_file,expected_results_file)
