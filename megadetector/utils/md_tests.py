@@ -444,6 +444,10 @@ def compare_detection_lists(detections_a,detections_b,options,bidirectional_comp
             if det_b['category'] != det_a['category']:
                 continue
 
+            # A box in a different video frame isn't a match, even if the boxes overlap perfectly.
+            if det_b.get('frame_number') != det_a.get('frame_number'):
+                continue
+
             iou = get_iou(det_a['bbox'],det_b['bbox'])
 
             # Is this likely the same detection as det_a?
@@ -451,11 +455,12 @@ def compare_detection_lists(detections_a,detections_b,options,bidirectional_comp
                 matching_det_b = det_b
                 highest_iou = iou
 
-        # If there are no detections in this category in detections_b
+        # If there is no matching detection in detections_b
         if matching_det_b is None:
             if det_a['conf'] > max_conf_error:
                 max_conf_error = det_a['conf']
                 max_conf_error_det_a = det_a
+                max_conf_error_det_b = None
             # max_coord_error = 1.0
             continue
 
@@ -470,12 +475,12 @@ def compare_detection_lists(detections_a,detections_b,options,bidirectional_comp
         if conf_err >= max_conf_error:
             max_conf_error = conf_err
             max_conf_error_det_a = det_a
-            max_conf_error_det_b = det_b
+            max_conf_error_det_b = matching_det_b
 
         if coord_err >= max_coord_error:
             max_coord_error = coord_err
             max_coord_error_det_a = det_a
-            max_coord_error_det_b = det_b
+            max_coord_error_det_b = matching_det_b
 
     # ...for each detection in detections_a
 
@@ -578,6 +583,10 @@ def compare_results(inference_output_file,
                 )
             continue
         assert 'failure' not in expected_image_results
+
+        # Also check sampled frames that had no detections
+        assert actual_image_results.get('frames_processed') == expected_image_results.get('frames_processed'), \
+            'Different frames processed for {}'.format(fn)
 
         actual_detections = actual_image_results['detections']
         expected_detections = expected_image_results['detections']
@@ -2127,7 +2136,28 @@ def run_tests(options):
         run_cli_tests(options)
 
 
-#%% Automated test entry point
+#%% Automated tests
+
+def test_video_detection_comparison():
+    """
+    Boxes in different frames can overlap perfectly and have different scores.
+    """
+
+    options = MDTestOptions()
+    first = {'frame_number': 0, 'category': '1', 'conf': 0.9, 'bbox': [0.1, 0.2, 0.3, 0.4]}
+    second = dict(first, frame_number=10, conf=0.2)
+
+    comparison = compare_detection_lists([first, second], [second, first], options)
+    assert comparison['max_conf_error'] == 0, 'Detection order should not affect the comparison'
+
+    changed = dict(first, conf=0.8)
+    comparison = compare_detection_lists([first, second], [changed, second], options)
+    assert comparison['max_conf_error_det_b'] == changed, 'Expected a match in frame 0'
+
+    comparison = compare_detection_lists([second, first], [second], options)
+    assert comparison['max_conf_error'] == first['conf'], 'Expected a missing detection in frame 0'
+    assert comparison['max_conf_error_det_b'] is None, 'A missing detection should have no match'
+
 
 def test_suite_entry_point():
     """
