@@ -5,16 +5,24 @@ run_md_and_speciesnet.py
 Script to run MegaDetector and SpeciesNet on a folder of images and/or videos.
 Runs MD first, then runs SpeciesNet on every above-threshold crop.
 
+To resume an interrupted job, specify --checkpoint_folder on both runs. Use a
+dedicated folder for each job and keep the source files and models unchanged.
+Image detection and crop classification save separate checkpoints. Video
+detection starts over. Checkpoints are retained until you remove the folder.
+
 """
 
 #%% Constants, imports, environment
 
 import argparse
+import hashlib
 import json
 import multiprocessing
 import os
 import queue
+import shutil
 import sys
+import tempfile
 import time
 
 from tqdm import tqdm
@@ -36,7 +44,6 @@ from megadetector.utils.ct_utils import is_list_sorted
 from megadetector.utils.ct_utils import is_sphinx_build
 from megadetector.utils.ct_utils import args_to_object
 from megadetector.utils.path_utils import find_images
-from megadetector.utils.path_utils import test_file_write
 from megadetector.utils.wi_taxonomy_utils import get_common_name_from_prediction_string
 from megadetector.visualization import visualization_utils as vis_utils
 from megadetector.postprocessing.validate_batch_results import \
@@ -69,6 +76,7 @@ DEFAULT_DETECTION_CONFIDENCE_THRESHOLD_FOR_OUTPUT = DEFAULT_OUTPUT_CONFIDENCE_TH
 DEFAULT_DETECTOR_BATCH_SIZE = 1
 DEFAULT_CLASSIFIER_BATCH_SIZE = 8
 DEFAULT_LOADER_WORKERS = 4
+DEFAULT_CHECKPOINT_FREQUENCY = 1000
 DEFAULT_WORKER_TYPE = 'thread'
 
 # This determines the maximum number of image filenames that can be assigned to
@@ -142,6 +150,12 @@ class RunMDSpeciesNetOptions:
         #: Include detections above this threshold in the output
         self.detection_confidence_threshold_for_output = \
             DEFAULT_DETECTION_CONFIDENCE_THRESHOLD_FOR_OUTPUT
+
+        #: Set to save and resume image detection and crop classification checkpoints
+        self.checkpoint_folder = None
+
+        #: Checkpoint every N new images or crops, at batch boundaries
+        self.checkpoint_frequency = DEFAULT_CHECKPOINT_FREQUENCY
 
         #: Folder for intermediate files (default: system temp)
         self.intermediate_file_folder = None
@@ -262,9 +276,8 @@ class CropBatch:
 
 def _process_image_detections(file_path: str,
                               absolute_file_path: str,
-                              detection_results: dict,
+                              indexed_detections: list,
                               classifier: 'SpeciesNetClassifier',
-                              detection_confidence_threshold: float,
                               batch_queue: Queue):
     """
     Process detections from a single image.
@@ -272,19 +285,10 @@ def _process_image_detections(file_path: str,
     Args:
         file_path (str): relative path to the image file
         absolute_file_path (str): absolute path to the image file
-        detection_results (dict): detection results for this image
+        indexed_detections (list): pending (original detection index, detection) pairs
         classifier (SpeciesNetClassifier): classifier instance for preprocessing
-        detection_confidence_threshold (float): classify detections above this threshold
         batch_queue (Queue): queue to send crops to
     """
-
-    detections = detection_results['detections']
-
-    # Don't bother loading images that have no above-threshold detections
-    detections_above_threshold = \
-        [d for d in detections if d['conf'] >= detection_confidence_threshold]
-    if len(detections_above_threshold) == 0:
-        return
 
     # Load the image
     try:
@@ -305,14 +309,6 @@ def _process_image_detections(file_path: str,
                          'Failed to load image: {}'.format(str(e)),
                          failure_metadata))
         return
-
-    # detection_index needs to index into the original list of detections
-    # (this is how classification results will be associated with detections
-    # later), so enumerate "detections" here, rather than
-    # "detections_above_threshold".
-    indexed_detections = [(detection_index, detection) for detection_index, detection
-                          in enumerate(detections)
-                          if detection['conf'] >= detection_confidence_threshold]
 
     _preprocess_and_queue_crops(file_path, image, indexed_detections, classifier, batch_queue)
 
@@ -414,9 +410,8 @@ def _preprocess_and_queue_crops(file_path, image, indexed_detections, classifier
 
 def _process_video_detections(file_path: str,
                               absolute_file_path: str,
-                              detection_results: dict,
+                              indexed_detections: list,
                               classifier: 'SpeciesNetClassifier',
-                              detection_confidence_threshold: float,
                               batch_queue: Queue):
     """
     Process detections from a single video.
@@ -424,23 +419,14 @@ def _process_video_detections(file_path: str,
     Args:
         file_path (str): relative path to the video file
         absolute_file_path (str): absolute path to the video file
-        detection_results (dict): detection results for this video
+        indexed_detections (list): pending (original detection index, detection) pairs
         classifier (SpeciesNetClassifier): classifier instance for preprocessing
-        detection_confidence_threshold (float): classify detections above this threshold
         batch_queue (Queue): queue to send crops to
     """
 
-    detections = detection_results['detections']
-
-    # Find frames with above-threshold detections
     frames_with_detections = set()
     frame_to_detections = {}
-
-    for detection_index, detection in enumerate(detections):
-
-        conf = detection['conf']
-        if conf < detection_confidence_threshold:
-            continue
+    for detection_index, detection in indexed_detections:
 
         frame_number = detection['frame_number']
         frames_with_detections.add(frame_number)
@@ -524,7 +510,6 @@ def _process_video_detections(file_path: str,
 def _crop_producer_func(image_queue: JoinableQueue,
                         batch_queue: Queue,
                         classifier_model: str,
-                        detection_confidence_threshold: float,
                         source_folder: str,
                         producer_id: int = -1,
                         preloaded_classifier: 'SpeciesNetClassifier' = None):
@@ -537,10 +522,9 @@ def _crop_producer_func(image_queue: JoinableQueue,
     tuples placed on batch_queue.
 
     Args:
-        image_queue (JoinableQueue): queue containing detection_results dicts (for both images and videos)
+        image_queue (JoinableQueue): queue of (file path, indexed detections) pairs
         batch_queue (Queue): queue to put individual crops into
         classifier_model (str): classifier model identifier to load in this process
-        detection_confidence_threshold (float): classify detections above this threshold
         source_folder (str): source folder to resolve relative paths
         producer_id (int, optional): identifier for this producer worker
         preloaded_classifier (SpeciesNetClassifier, optional): pre-loaded classifier instance
@@ -568,54 +552,16 @@ def _crop_producer_func(image_queue: JoinableQueue,
 
     while True:
 
-        # Pull an image of detection results from the queue
-        detection_results = image_queue.get()
-
-        # Pulling None from the queue indicates that this producer is done
-        if detection_results is None:
+        # Pull the remaining detections for this image or video
+        item = image_queue.get()
+        if item is None:
             image_queue.task_done()
             break
 
-        file_path = detection_results['file']
-
-        # Skip files that failed at the detection stage
-        if 'failure' in detection_results:
-            image_queue.task_done()
-            continue
-
-        # Skip files with no detections
-        detections = detection_results['detections']
-        if len(detections) == 0:
-            image_queue.task_done()
-            continue
-
-        # Determine if this is an image or video
-        absolute_file_path = os.path.join(source_folder, file_path)
-        is_video = is_video_file(file_path)
-
-        if is_video:
-
-            # Process video
-            _process_video_detections(
-                file_path=file_path,
-                absolute_file_path=absolute_file_path,
-                detection_results=detection_results,
-                classifier=classifier,
-                detection_confidence_threshold=detection_confidence_threshold,
-                batch_queue=batch_queue
-            )
-
-        else:
-
-            # Process image
-            _process_image_detections(
-                file_path=file_path,
-                absolute_file_path=absolute_file_path,
-                detection_results=detection_results,
-                classifier=classifier,
-                detection_confidence_threshold=detection_confidence_threshold,
-                batch_queue=batch_queue
-            )
+        file_path, indexed_detections = item
+        process = _process_video_detections if is_video_file(file_path) else _process_image_detections
+        process(file_path, os.path.join(source_folder, file_path),
+                indexed_detections, classifier, batch_queue)
 
         image_queue.task_done()
 
@@ -639,7 +585,10 @@ def _crop_consumer_func(batch_queue: Queue,
                         country: str = None,
                         admin1_region: str = None,
                         preloaded_classifier: 'SpeciesNetClassifier' = None,
-                        rollup_target_confidence: float = DEFAULT_ROLLUP_TARGET_CONFIDENCE):
+                        rollup_target_confidence: float = DEFAULT_ROLLUP_TARGET_CONFIDENCE,
+                        previous_results: dict = None,
+                        checkpoint_path: str = None,
+                        checkpoint_frequency: int = DEFAULT_CHECKPOINT_FREQUENCY):
     """
     Consumer function for classification inference.
 
@@ -663,6 +612,9 @@ def _crop_consumer_func(batch_queue: Queue,
         admin1_region (str, optional): admin1 region for geofencing
         preloaded_classifier (SpeciesNetClassifier, optional): pre-loaded classifier instance
             (for thread-based workers, to avoid loading models in threads)
+        previous_results (dict, optional): classifications restored from a checkpoint
+        checkpoint_path (str, optional): path for classification checkpoints
+        checkpoint_frequency (int, optional): save every N new crops
         rollup_target_confidence (float, optional): target confidence threshold for taxonomic
             rollup.  Ignored if enable_rollup is False.
     """
@@ -683,11 +635,11 @@ def _crop_consumer_func(batch_queue: Queue,
             if verbose:
                 print('Classification consumer: loaded classifier')
         except Exception as e:
-            print('Classification consumer: failed to load classifier: {}'.format(str(e)))
-            results_queue.put({})
-            return
+            raise RuntimeError('Could not load classifier {}'.format(classifier_model)) from e
 
-    all_results = {}  # image_file -> {detection_index -> classification_result}
+    # image_file -> {original detection index -> classification result}
+    all_results = previous_results if previous_results is not None else {}
+    n_processed = 0
     current_batch = CropBatch()
     producers_finished = 0
 
@@ -707,6 +659,24 @@ def _crop_consumer_func(batch_queue: Queue,
 
     # ...if we need to load ensemble components
 
+    def process_batch(batch):
+        """
+        Checkpoint at batch boundaries, including the last partial batch.
+        """
+        nonlocal n_processed
+        _process_classification_batch(
+            batch, classifier, all_results, enable_rollup, taxonomy_map,
+            geofence_map, country, admin1_region, rollup_target_confidence)
+        before = n_processed
+        n_processed += len(batch)
+        if checkpoint_path is not None and run_detector_batch._checkpoint_boundary_crossed(
+                before, n_processed, checkpoint_frequency):
+            # Publish only a complete JSON file, even if the job is interrupted during a write.
+            with tempfile.TemporaryDirectory(dir=os.path.dirname(checkpoint_path)) as folder:
+                staged = os.path.join(folder, 'results.json')
+                run_detector_batch.write_checkpoint(staged, all_results)
+                os.replace(staged, checkpoint_path)
+
     while True:
 
         # Pull an item from the queue
@@ -724,11 +694,7 @@ def _crop_consumer_func(batch_queue: Queue,
             if producers_finished == num_producers:
                 # Process any remaining images
                 if len(current_batch) > 0:
-                    _process_classification_batch(
-                        current_batch, classifier, all_results,
-                        enable_rollup, taxonomy_map, geofence_map,
-                        country, admin1_region, rollup_target_confidence
-                    )
+                    process_batch(current_batch)
                 break
             continue
 
@@ -759,11 +725,7 @@ def _crop_consumer_func(batch_queue: Queue,
 
             # Process batch if necessary
             if len(current_batch) == batch_size:
-                _process_classification_batch(
-                    current_batch, classifier, all_results,
-                    enable_rollup, taxonomy_map, geofence_map,
-                    country, admin1_region, rollup_target_confidence
-                )
+                process_batch(current_batch)
                 current_batch = CropBatch()
 
         # ...was this item a failure or a crop?
@@ -944,6 +906,24 @@ def _process_classification_batch(batch: CropBatch,
 
 #%% Inference functions
 
+def _checkpoint_path(folder, stage, source_folder, settings, inputs):
+    """
+    Keep different models, settings and inputs from sharing results. Include
+    the boxes (in order) for classification, but not timestamps in MD metadata.
+    """
+    os.makedirs(folder, exist_ok=True)
+    source_folder = os.path.realpath(source_folder)
+    key = hashlib.sha256(json.dumps([source_folder, settings], default=str).encode())
+    for filename, detections in inputs:
+        try:
+            info = os.stat(os.path.join(source_folder, filename))
+            version = (info.st_size, info.st_mtime_ns)
+        except OSError:
+            version = None
+        key.update(json.dumps([filename, version, detections], sort_keys=True).encode())
+    return os.path.join(folder, '{}_{}.json'.format(stage, key.hexdigest()[:20]))
+
+
 def _run_detection_step(source_folder: str,
                         detector_output_file: str,
                         detector_model: str = DEFAULT_DETECTOR_MODEL,
@@ -955,7 +935,9 @@ def _run_detection_step(source_folder: str,
                         skip_video: bool = False,
                         frame_sample: int = None,
                         time_sample: float = None,
-                        force_model_download: bool = False) -> str:
+                        force_model_download: bool = False,
+                        checkpoint_folder: str = None,
+                        checkpoint_frequency: int = DEFAULT_CHECKPOINT_FREQUENCY) -> str:
     """
     Run MegaDetector on all images/videos in [source_folder].
 
@@ -972,6 +954,8 @@ def _run_detection_step(source_folder: str,
         skip_video (bool, optional): ignore videos, only process images
         frame_sample (int, optional): sample every Nth frame from videos
         time_sample (float, optional): sample frames every N seconds from videos
+        checkpoint_folder (str, optional): save and resume image detection checkpoints here
+        checkpoint_frequency (int, optional): save every N new images
         force_model_download (bool, optional): force downloading the detector model file
             if a named model (e.g. "MDV5A") is supplied, even if the local file already
             exists (typically to overwrite a corrupted model file)
@@ -1011,13 +995,23 @@ def _run_detection_step(source_folder: str,
 
         use_threads_for_queue = (worker_type == 'thread')
 
+        checkpoint_path = None
+        previous_results = None
+        if checkpoint_folder is not None:
+            checkpoint_path = _checkpoint_path(
+                checkpoint_folder, 'detector', source_folder,
+                [detector_model, detection_confidence_threshold],
+                ((os.path.abspath(fn), None) for fn in image_files))
+            if os.path.isfile(checkpoint_path):
+                previous_results = run_detector_batch.load_checkpoint(checkpoint_path)
+
         image_results = load_and_run_detector_batch(
             model_file=detector_model,
             image_file_names=image_files,
-            checkpoint_path=None,
+            checkpoint_path=checkpoint_path,
             confidence_threshold=detection_confidence_threshold,
-            checkpoint_frequency=-1,
-            results=None,
+            checkpoint_frequency=checkpoint_frequency,
+            results=previous_results,
             n_cores=0,
             use_image_queue=True,
             quiet=True,
@@ -1109,7 +1103,9 @@ def _run_classification_step(detector_results_file: str,
                              worker_type: str = DEFAULT_WORKER_TYPE,
                              include_raw_classifications: bool = False,
                              rollup_target_confidence: float = DEFAULT_ROLLUP_TARGET_CONFIDENCE,
-                             force_model_download: bool = False):
+                             force_model_download: bool = False,
+                             checkpoint_folder: str = None,
+                             checkpoint_frequency: int = DEFAULT_CHECKPOINT_FREQUENCY):
     """
     Run SpeciesNet classification on detections from MegaDetector results.
 
@@ -1130,6 +1126,8 @@ def _run_classification_step(detector_results_file: str,
             classification scores in output
         rollup_target_confidence (float, optional): target confidence threshold for taxonomic
             rollup.  Ignored if enable_rollup is False.
+        checkpoint_folder (str, optional): save and resume classification checkpoints here
+        checkpoint_frequency (int, optional): save every N new crops
         force_model_download (bool, optional): force downloading the classifier model files
             if a remote model (e.g. a "kaggle:" or "hf:" identifier) is supplied, even if
             the local files already exist (typically to overwrite corrupted model files)
@@ -1149,6 +1147,21 @@ def _run_classification_step(detector_results_file: str,
     images = detector_results['images']
     if len(images) == 0:
         raise ValueError('No images found in detector results')
+
+    previous_results = {}
+    checkpoint_path = None
+    if checkpoint_folder is not None:
+        checkpoint_path = _checkpoint_path(
+            checkpoint_folder, 'classifier', source_folder,
+            [classifier_model, detection_confidence_threshold, enable_rollup,
+             country, admin1_region, rollup_target_confidence],
+            ((im['file'], im.get('detections')) for im in images))
+        if os.path.isfile(checkpoint_path):
+            saved = run_detector_batch.load_checkpoint(checkpoint_path)
+            # JSON object keys are strings. Retry failed crops, including image load errors.
+            for filename, results in saved.items():
+                previous_results[filename] = {int(i): r for i, r in results.items() if 'failure' not in r}
+            del saved
 
     print('Using SpeciesNet classifier: {}'.format(classifier_model))
 
@@ -1181,7 +1194,7 @@ def _run_classification_step(detector_results_file: str,
 
     ## Set up multiprocessing queues
 
-    # This queue receives lists of image filenames (and associated detection results)
+    # This queue receives filenames and their pending (index, detection) pairs
     # from the "main" thread (the one you're reading right now).  Items are pulled off
     # of this queue by producer workers (on _crop_producer_func), where the corresponding
     # images are loaded from disk and preprocessed into crops.
@@ -1288,7 +1301,7 @@ def _run_classification_step(detector_results_file: str,
         # results_queue).
         for i_worker in range(classifier_worker_threads):
             producer_args = (image_queue, batch_queue, classifier_model,
-                             detection_confidence_threshold, source_folder, i_worker,
+                             source_folder, i_worker,
                              producer_classifier)
             p = WorkerClass(target=run_detector_batch._run_loader_worker,
                             args=(_crop_producer_func, batch_queue,
@@ -1307,7 +1320,8 @@ def _run_classification_step(detector_results_file: str,
         consumer_args = (batch_queue, results_queue, classifier_model,
                          classifier_batch_size, classifier_worker_threads,
                          enable_rollup, country, admin1_region, consumer_classifier,
-                         rollup_target_confidence)
+                         rollup_target_confidence, previous_results,
+                         checkpoint_path, checkpoint_frequency)
         consumer = WorkerClass(target=run_detector_batch._run_loader_worker,
                                args=(_crop_consumer_func, results_queue,
                                      'Classification consumer', consumer_args))
@@ -1318,7 +1332,14 @@ def _run_classification_step(detector_results_file: str,
         # very small jobs, this will not be a useful progress bar.
         with tqdm(total=len(images),desc='Classification') as pbar:
             for image_data in images:
-                _put_image(image_data)
+                # Preserve the original indices even for a partially classified image or video.
+                if 'failure' not in image_data:
+                    filename = image_data['file']
+                    done = previous_results.get(filename, {})
+                    pending = [(i, d) for i, d in enumerate(image_data['detections'])
+                               if d['conf'] >= detection_confidence_threshold and i not in done]
+                    if pending:
+                        _put_image((filename, pending))
                 pbar.update()
 
         # Send sentinel signals to producers
@@ -1496,8 +1517,14 @@ def _run_classification_step(detector_results_file: str,
 
     print('Writing output file')
 
-    # Write results
-    write_json(merged_results_file, detector_results)
+    # Keep the last complete output if classification or serialization is interrupted.
+    target = os.path.realpath(merged_results_file)
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(target)) as folder:
+        staged = os.path.join(folder, 'results.json')
+        write_json(staged, detector_results)
+        if os.path.isfile(target):
+            shutil.copymode(target, staged)
+        os.replace(staged, target)
 
     if verbose:
         print('Classification results written to {}'.format(merged_results_file))
@@ -1531,6 +1558,9 @@ def run_md_and_speciesnet(options):
     if (options.admin1_region is not None) and (options.country is None):
         raise ValueError('--admin1_region requires --country to be specified')
 
+    if options.checkpoint_folder is not None and options.checkpoint_frequency <= 0:
+        raise ValueError('Checkpoint frequency must be positive')
+
     if options.skip_images and options.skip_video:
         raise ValueError('Cannot skip both images and videos')
 
@@ -1563,6 +1593,8 @@ def run_md_and_speciesnet(options):
             options.output_file))
     if os.path.isfile(options.output_file):
         if options.overwrite_handling == 'overwrite':
+            if not os.access(options.output_file, os.W_OK):
+                raise PermissionError(options.output_file)
             print('Over-writing existing output file {}'.format(options.output_file))
         elif options.overwrite_handling == 'error':
             raise ValueError('Output file {} exists, and overwrite_handling is "error"'.format(
@@ -1573,7 +1605,11 @@ def run_md_and_speciesnet(options):
             return
 
     # Verify that we can create the output file
-    test_file_write(options.output_file)
+    # Check the destination without truncating a previous run before inference starts.
+    output_dir = os.path.dirname(os.path.realpath(options.output_file))
+    os.makedirs(output_dir, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=output_dir):
+        pass
 
     # Determine detector output file path
     if options.detections_file is not None:
@@ -1604,6 +1640,8 @@ def run_md_and_speciesnet(options):
             frame_sample=options.frame_sample,
             time_sample=options.time_sample,
             worker_type=options.worker_type,
+            checkpoint_folder=options.checkpoint_folder,
+            checkpoint_frequency=options.checkpoint_frequency,
             force_model_download=options.force_model_download
         )
 
@@ -1622,6 +1660,8 @@ def run_md_and_speciesnet(options):
         worker_type=options.worker_type,
         include_raw_classifications=options.include_raw_classifications,
         rollup_target_confidence=options.rollup_target_confidence,
+        checkpoint_folder=options.checkpoint_folder,
+        checkpoint_frequency=options.checkpoint_frequency,
         force_model_download=options.force_model_download
     )
 
@@ -1701,6 +1741,14 @@ def main():
                         type=float,
                         default=DEFAULT_DETECTION_CONFIDENCE_THRESHOLD_FOR_OUTPUT,
                         help='Include detections above this threshold in the output')
+    parser.add_argument('--checkpoint_folder',
+                        default=None,
+                        help='Save and resume image detection and crop classification in this folder. '
+                             'Use a separate folder per job. Video detection is not checkpointed.')
+    parser.add_argument('--checkpoint_frequency',
+                        type=int, default=DEFAULT_CHECKPOINT_FREQUENCY,
+                        help='With --checkpoint_folder, save after every N new images or crops '
+                             'at batch boundaries.')
     parser.add_argument('--intermediate_file_folder',
                         default=None,
                         help='Folder for intermediate files (default: system temp)')
@@ -1772,3 +1820,96 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+#%% Tests
+
+def test_classification_checkpoint(monkeypatch):
+    """
+    Resume in the middle of an image, with a below-threshold detection
+    between two finished crops. No model, GPU or speciesnet install needed.
+    """
+
+    from megadetector.utils.ct_utils import make_test_folder
+    from PIL import Image
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    processed = []
+
+    class Classifier:
+        def __init__(self, *args, **kwargs):
+            self.rollup_index = SimpleNamespace(group_by_level=lambda scores: {})
+
+        def preprocess(self, image, bboxes, resize):
+            return bboxes
+
+        def batch_predict(self, filepaths, crops):
+            processed.extend(filepaths)
+            results = []
+            for crop in crops:
+                name = ';;;;;;animal {}'.format(crop[0].xmin)
+                scores = {'classes': [name], 'scores': [0.9], 'rollup_scores': {}}
+                results.append({'classifications_list': [scores]})
+            return results
+
+    monkeypatch.setitem(globals(), 'SpeciesNetClassifier', Classifier)
+    monkeypatch.setitem(globals(), 'BBox', SimpleNamespace)
+
+    tmp_path = Path(make_test_folder())
+    try:
+        Image.new('RGB', (100, 100)).save(tmp_path / 'example.jpg')
+        detections = [{'conf': conf, 'bbox': [i / 5, 0, 0.2, 0.2], 'category': '1'}
+                      for i, conf in enumerate([0.9, 0.01, 0.1, 0.8])]
+        options = RunMDSpeciesNetOptions()
+        options.source = str(tmp_path)
+        options.detections_file = str(tmp_path / 'detections.json')
+        options.output_file = str(tmp_path / 'output.json')
+        options.intermediate_file_folder = str(tmp_path)
+        options.norollup = True
+        options.include_raw_classifications = True
+        options.loader_workers = 1
+        options.classifier_batch_size = 2
+        write_json(options.detections_file, {'images': [{'file': 'example.jpg', 'detections': detections}]})
+
+        def run():
+            processed.clear()
+            run_md_and_speciesnet(options)
+            with open(options.output_file) as f:
+                result = json.load(f)
+            del result['info']['classification_completion_time']
+            return result
+
+        expected = run()
+        assert processed == ['example.jpg_0', 'example.jpg_2', 'example.jpg_3']
+        assert 'classifications' in expected['images'][0]['detections'][2]
+        assert 'classifications' not in expected['images'][0]['detections'][1]
+
+        # The last partial batch doesn't cross another checkpoint boundary.
+        options.checkpoint_folder = str(tmp_path / 'checkpoints')
+        options.checkpoint_frequency = 2
+        assert run() == expected
+        options.classifier_batch_size = 1
+        assert run() == expected
+        assert processed == ['example.jpg_3']
+
+        # Don't silently apply a checkpoint produced with a different model.
+        options.classification_model = 'another-model'
+        assert run()['images'] == expected['images']
+        assert len(processed) == 3
+
+        # A failed restart shouldn't truncate the last good output.
+        output = Path(options.output_file)
+        previous = output.read_bytes()
+        options.detections_file = str(tmp_path / 'missing.json')
+        try:
+            run()
+            raise AssertionError('Expected the missing file to raise an error')
+        except FileNotFoundError:
+            pass
+        assert output.read_bytes() == previous
+
+    finally:
+        shutil.rmtree(tmp_path, ignore_errors=True)
+
+# ...def test_classification_checkpoint(...)
