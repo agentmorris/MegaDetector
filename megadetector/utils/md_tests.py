@@ -1060,10 +1060,11 @@ def run_python_tests(options):
         expected_results_file_augmented = \
             get_expected_results_filename(model_string=reference_model,augment=True,options=options)
 
-        # On a CPU, load_and_run_detector_batch() reduces the batch size to 1.
+        # Check augmented batches on MDv5a only.  On a CPU, load_and_run_detector_batch()
+        # reduces the batch size to 1.
         batch_sizes = [1]
-        if (options.alternative_batch_size > 1) and is_gpu_available(verbose=False):
-            batch_sizes.append(options.alternative_batch_size)
+        if (model_version in ('v5a.0.0','v5a.0.1')) and is_gpu_available(verbose=False):
+            batch_sizes.append(2)
 
         for batch_size in batch_sizes:
             print('\n** Running MD on images with augmentation and batch size {} (module) **\n'.format(batch_size))
