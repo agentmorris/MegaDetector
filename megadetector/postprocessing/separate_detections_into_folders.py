@@ -375,8 +375,9 @@ def _process_detections(im,options):
                 if len(classification_categories_above_threshold) == 0:
                     classification_folder_name = 'unclassified'
 
-                # Multiple categories on our list, or a category on our list and
-                # one or more categories that are not on our list
+                # At this point we know there is at least one category on our list, so
+                # here we're checking for multiple categories on our list, or a category
+                # on our list and one or more categories that are not on our list.
                 elif (len(classification_categories_above_threshold) > 1) or \
                      (len(unlisted_classification_categories_above_threshold) > 0):
                     classification_folder_name = 'multiple'
