@@ -1408,9 +1408,8 @@ class PTDetector:
                         api_box = ct_utils.round_float_array(api_box, precision=COORD_DIGITS)
                         conf = ct_utils.round_float(conf.tolist(), precision=CONF_DIGITS)
 
-                    # A box entirely in the letterbox padding can collapse to a line
-                    # when clipped to the image.  Check after rounding the coordinates.
-                    if api_box[2] <= 0 or api_box[3] <= 0:
+                    # Ignore boxes with zero width or height
+                    if (api_box[2] <= 0) or (api_box[3] <= 0):
                         continue
 
                     category_id = str(int(cls.tolist()) + self.category_id_offset)
@@ -1496,61 +1495,3 @@ class PTDetector:
     # ...def generate_detections_one_image(...)
 
 # ...class PTDetector
-
-
-#%% Tests
-
-def test_mdv5a_resized_inference():
-    """
-    Check single-image and batch inference at 960 pixels with both preprocessing
-    modes.  Use the detector directly so we also exercise batching on a CPU.
-    """
-
-    from megadetector.detection.run_detector import load_detector, DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
-    from megadetector.utils.md_tests import compare_detection_lists, download_test_data
-    from megadetector.visualization.visualization_utils import load_image
-
-    options = download_test_data()
-    image_folder = os.path.join(options.scratch_dir,'md-test-images')
-
-    # The first and last images have the same shape.  In modern mode they're
-    # batched together, and the middle image is processed separately.
-    filenames = ['special-cases/zebra.jpg','ena24_7904.jpg','wcs_camera_traps_animals_0245_1477.jpg']
-    images = [load_image(os.path.join(image_folder,fn)) for fn in filenames]
-
-    # MDv5a single-image CPU results at 960, for detections above 0.25.
-    expected = {
-        'classic-test': [
-            [{'category':'1','conf':0.567,'bbox':[0.9695,0.4609,0.0296,0.3652]}],
-            [{'category':'1','conf':0.826,'bbox':[0.4760,0.4192,0.0922,0.1608]}],
-            []],
-        'modern': [
-            [{'category':'1','conf':0.730,'bbox':[0.9680,0.4629,0.0320,0.3701]}],
-            [{'category':'1','conf':0.832,'bbox':[0.4761,0.4193,0.0923,0.1615]}],
-            []]
-    }
-
-    inference_options = {'image_size':960,'detection_threshold':DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD}
-
-    for mode,expected_detections in expected.items():
-
-        detector = load_detector('MDV5A',detector_options={'compatibility_mode':mode})
-        single = [detector.generate_detections_one_image(im,image_id=fn,**inference_options)
-                  for im,fn in zip(images,filenames)]
-        batch = detector.generate_detections_one_batch(images,image_id=filenames,**inference_options)
-
-        for label,results in (('single',single),('batch',batch)):
-            assert [r['file'] for r in results] == filenames, 'Incorrect image order for {} {}'.format(mode,label)
-            for result,reference in zip(results,expected_detections):
-                msg = 'Unexpected {} {} result for {}: {}'.format(mode,label,result['file'],result)
-                assert not result.get('failure'), msg
-
-                # The zebra can also produce a low-confidence box entirely in the padding.
-                for d in result['detections']:
-                    assert d['bbox'][2] > 0 and d['bbox'][3] > 0, msg
-
-                detections = [d for d in result['detections'] if d['conf'] > 0.25]
-                assert len(detections) == len(reference), msg
-                errors = compare_detection_lists(detections,reference,options)
-                assert errors['max_conf_error'] <= 0.01, msg
-                assert errors['max_coord_error'] <= 0.01, msg

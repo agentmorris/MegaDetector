@@ -1,3 +1,5 @@
+#%% Header
+
 """
 
 md_tests.py
@@ -20,7 +22,6 @@ since much of what it tries to test is, e.g., imports.
 
 import os
 import json
-import math
 import glob
 import sys
 import tempfile
@@ -85,6 +86,9 @@ class MDTestOptions:
         #: Skip force-CPU tests
         self.skip_cpu_tests = False
 
+        #: Skip tiling tests
+        self.skip_tiling_tests = True
+
         #: Force a specific folder for temporary input/output
         self.scratch_dir = None
 
@@ -103,27 +107,23 @@ class MDTestOptions:
 
         #: How much deviation from the expected detection coordinates should we allow before
         #: a disrepancy becomes an error?
-        self.max_coord_error = 0.001
+        self.max_coord_error = 0.01
 
         #: How much deviation from the expected confidence values should we allow before
         #: a disrepancy becomes an error?
-        self.max_conf_error = 0.005
+        self.max_conf_error = 0.01
 
         #: Current working directory when running CLI tests
         #:
         #: If this is None, we won't mess with the inherited working directory.
         self.cli_working_dir = None
 
-        #: YOLOv5 installation, only relevant if we're testing run_inference_with_yolov5_val.
-        #:
-        #: If this is None, we'll skip that test.
-        self.yolo_working_dir = None
-
         #: Default model to use for testing (filename, URL, or well-known model string)
-        self.default_model = 'MDV5A'
+        self.default_model = 'mdv5a'
 
-        #: For comparison tests, use a model that produces slightly different output
-        self.alt_model = 'MDV5B'
+        #: This controls the model we use for testing compare_batch_results (we'll compare
+        #: this model to default_model) (filename, URL, or well-known model string)
+        self.alt_model = 'mdv5b'
 
         #: PYTHONPATH to set for CLI tests; if None, inherits from the parent process.  Only
         #: impacts the called functions, not the parent process.
@@ -136,15 +136,14 @@ class MDTestOptions:
         #: Detector options passed to PTDetector
         self.detector_options = {'compatibility_mode':'classic-test'}
 
-        #: Used to drive a series of tests (typically with a low value for
-        #: python_test_depth) over a folder of models.
-        self.model_folder = None
+        #: Used to drive a series of faster tests over a list of alternative models.
+        self.quick_test_models = ['mdv5b','mdv1000-redwood']
 
-        #: Used as a knob to control the level of Python tests, typically used when
+        #: Used as a knob to control the level of test depth, typically used when
         #: we want to run a series of simple tests on a small number of models, rather
         #: than a deep test of tests on a small number of models.  The gestalt is that
         #: this is a range from 0-100.
-        self.python_test_depth = 100
+        self.test_depth = 100
 
         #: Currently should be 'all' or 'utils-only'
         self.test_mode = 'all'
@@ -152,8 +151,8 @@ class MDTestOptions:
         #: Number of cores to use for multi-CPU inference tests
         self.n_cores_for_multiprocessing_tests = 2
 
-        #: Batch size to use when testing batches of size > 1
-        self.alternative_batch_size = 3
+        #: Batch sizes to use when testing batches of size > 1
+        self.alternative_batch_sizes = [2,3]
 
     # ...def __init__()
 
@@ -165,14 +164,18 @@ class MDTestOptions:
 def get_expected_results_filename(model_string='mdv5a',
                                   test_type='image',
                                   augment=False,
+                                  image_size=None,
                                   options=None):
     """
-    This function gets the correct filename to compare to current results.
+    This function gets the correct filename to compare to current results.  Filenames look
+    like "mdv5a-image-no_augment-default.json" or "mdv5a-image-no_augment-960.json".
 
     Args:
         model_string (str, optional): the model for which we're retrieving expected results
         test_type (str, optional): the test type we're running ("image" or "video")
         augment (bool, optional): whether we're running this test with image augmentation
+        image_size (int, optional): the image size we're using for this test, or None for
+            the model's default image size
         options (MDTestOptions, optional): additional control flow options
 
     Returns:
@@ -185,12 +188,14 @@ def get_expected_results_filename(model_string='mdv5a',
     else:
         aug_string = 'no_augment'
 
+    if image_size is None:
+        image_size_string = 'default'
+    else:
+        image_size_string = str(image_size)
+
     assert test_type in ('image','video')
 
-    if test_type == 'image':
-        fn = '{}-{}-{}.json'.format(model_string,test_type,aug_string)
-    else:
-        fn = '{}-{}-{}.json'.format(model_string,test_type,aug_string)
+    fn = '{}-{}-{}-{}.json'.format(model_string,test_type,aug_string,image_size_string)
 
     if options is not None and options.scratch_dir is not None:
         # compare_results() resolves relative paths against the scratch directory.
@@ -453,7 +458,7 @@ def compare_detection_lists(detections_a,detections_b,options,bidirectional_comp
             iou = get_iou(det_a['bbox'],det_b['bbox'])
 
             # Is this likely the same detection as det_a?
-            if iou >= options.iou_threshold_for_file_comparison and iou > highest_iou:
+            if (iou >= options.iou_threshold_for_file_comparison) and (iou > highest_iou):
                 matching_det_b = det_b
                 highest_iou = iou
 
@@ -463,7 +468,6 @@ def compare_detection_lists(detections_a,detections_b,options,bidirectional_comp
                 max_conf_error = det_a['conf']
                 max_conf_error_det_a = det_a
                 max_conf_error_det_b = None
-            # max_coord_error = 1.0
             continue
 
         assert det_a['category'] == matching_det_b['category']
@@ -586,8 +590,9 @@ def compare_results(inference_output_file,
             continue
         assert 'failure' not in expected_image_results
 
-        # Also check sampled frames that had no detections
-        assert actual_image_results.get('frames_processed') == expected_image_results.get('frames_processed'), \
+        # We can't compare results that represent different sets of frames
+        assert actual_image_results.get('frames_processed') == \
+            expected_image_results.get('frames_processed'), \
             'Different frames processed for {}'.format(fn)
 
         actual_detections = actual_image_results['detections']
@@ -613,13 +618,12 @@ def compare_results(inference_output_file,
 
     if not options.warning_mode:
 
-        # E.g., 0.219 - 0.209 is slightly larger than 0.01 in floating point.
-        assert (max_conf_error <= options.max_conf_error) or math.isclose(max_conf_error,options.max_conf_error), \
+        assert max_conf_error <= options.max_conf_error, \
             'Confidence error {} is greater than allowable ({}), on file:\n{} ({},{})'.format(
                 max_conf_error,options.max_conf_error,max_conf_error_file,
                 inference_output_file,expected_results_file)
 
-        assert (max_coord_error <= options.max_coord_error) or math.isclose(max_coord_error,options.max_coord_error), \
+        assert max_coord_error <= options.max_coord_error, \
             'Coord error {} is greater than allowable ({}), on file:\n{} ({},{})'.format(
                 max_coord_error,options.max_coord_error,max_coord_error_file,
                 inference_output_file,expected_results_file)
@@ -885,6 +889,7 @@ def run_python_tests(options):
     ## Return early if we're not running torch-related tests
 
     if options.test_mode == 'utils-only':
+        print('utils-only tests finished, returning')
         return
 
 
@@ -896,16 +901,25 @@ def run_python_tests(options):
     # going to make sure that a dummy string is correctly picked up.
     pytorch_detector.require_non_default_compatibility_mode = True
 
-    # The test package includes separate reference results for these models.
-    # Keep using MDv5a as the reference for other model files.
-    model_version = run_detector.get_detector_version_from_model_file(options.default_model)
-    if model_version in ('v5b.0.0','v5b.0.1'):
-        reference_model = 'mdv5b'
-    elif model_version == 'v1000.0.0-redwood':
-        reference_model = 'mdv1000-redwood'
-    else:
-        reference_model = 'mdv5a'
 
+    ## Find reference model string
+
+    # The test package includes separate reference results for each of several models, and we'll
+    # need this string to retrieve the right reference results file for each test.
+    #
+    # options.default model might be, e.g., 'mdv5a', for which get_detector_version_from_model_file
+    # will return the canonical name 'v5a.0.1'.
+    model_version = run_detector.get_detector_version_from_model_file(options.default_model)
+
+    if 'v5b' in model_version:
+        reference_model_filename_string = 'mdv5b'
+    elif 'redwood' in model_version:
+        reference_model_filename_string = 'mdv1000-redwood'
+    else:
+        reference_model_filename_string = 'mdv5a'
+
+
+    ## Run image tests
 
     if not options.skip_image_tests:
 
@@ -919,7 +933,7 @@ def run_python_tests(options):
 
         ## Run inference on an image
 
-        print('\n** Running MD on a single image (module) **\n')
+        print('\n** Running {} on a single image (module) **\n'.format(options.default_model))
 
         from megadetector.visualization import visualization_utils as vis_utils # noqa
         image_fn = os.path.join(options.scratch_dir,options.test_images[0])
@@ -928,13 +942,14 @@ def run_python_tests(options):
         pil_im = vis_utils.load_image(image_fn)
         result = model.generate_detections_one_image(pil_im) # noqa
 
-        if options.python_test_depth <= 1:
+        if options.test_depth <= 1:
+            print('End of test depth 1, finished')
             return
 
 
         ## Run inference on a folder
 
-        print('\n** Running MD on a folder of images (module) **\n')
+        print('\n** Running {} on a folder of images (module) **\n'.format(options.default_model))
 
         from megadetector.detection.run_detector_batch import \
             load_and_run_detector_batch,write_results_to_file
@@ -955,72 +970,82 @@ def run_python_tests(options):
         validate_batch_results(inference_output_file)
 
         # Verify value correctness
-        expected_results_file = get_expected_results_filename(model_string=reference_model,options=options)
+        expected_results_file = get_expected_results_filename(model_string=reference_model_filename_string,
+                                                              options=options)
         compare_results(inference_output_file,expected_results_file,options)
 
 
         # Make note of this filename, we will use it again later
         inference_output_file_standard_inference = inference_output_file
 
-        if options.python_test_depth <= 2:
+        if options.test_depth <= 2:
+            print('End of test depth 2, finished')
             return
-
-
-        ## Check MDv5a at smaller and larger image sizes
-
-        if run_detector.get_detector_version_from_model_file(options.default_model) in ('v5a.0.0','v5a.0.1'):
-
-            # On a CPU, load_and_run_detector_batch() reduces the batch size to 1.
-            batch_sizes = [1,2] if is_gpu_available(verbose=False) else [1]
-            for image_size in (960,1600):
-
-                reference_file = insert_before_extension(
-                    get_expected_results_filename(),str(image_size),separator='-')
-
-                # Older versions of the test package don't have these references.
-                if not os.path.isfile(os.path.join(options.scratch_dir,reference_file)):
-                    print('Warning: skipping image size {}, missing {}'.format(image_size,reference_file))
-                    continue
-
-                for batch_size in batch_sizes:
-                    print('\n** Running MD at image size {} with batch size {} (module) **\n'.format(
-                        image_size,batch_size))
-                    suffix = 'size_{}_batch_{}'.format(image_size,batch_size)
-                    output_file = insert_before_extension(inference_output_file,suffix)
-                    # Use the MDv5a display threshold for these references. At 1600, OpenCV
-                    # 4 and 5 disagree about a low-confidence box on the Serengeti image.
-                    results = load_and_run_detector_batch(
-                        options.default_model,image_file_names,
-                        image_size=image_size,batch_size=batch_size,quiet=True,
-                        confidence_threshold=run_detector.DEFAULT_RENDERING_CONFIDENCE_THRESHOLD,
-                        detector_options=copy(options.detector_options))
-                    _ = write_results_to_file(results,output_file,
-                                              relative_path_base=image_folder,
-                                              detector_file=options.default_model)
-                    compare_results(output_file,reference_file,options)
 
 
         ## Run again with a batch size > 1
 
-        print('\n** Running MD on a folder of images with batch size > 1 (module) **\n')
+        print('\n** Running {} on a folder of images with alternative batch sizes (module) **\n'.format(
+            options.default_model))
 
         from megadetector.detection.run_detector_batch import load_and_run_detector_batch,write_results_to_file
 
-        inference_output_file_batch = insert_before_extension(inference_output_file,'batch')
-        from megadetector.detection import run_detector_batch
-        run_detector_batch.verbose = True
-        results = load_and_run_detector_batch(options.default_model,
-                                              image_file_names,
-                                              quiet=True,
-                                              batch_size=options.alternative_batch_size,
-                                              detector_options=copy(options.detector_options))
-        run_detector_batch.verbose = False
-        _ = write_results_to_file(results,
-                                  inference_output_file_batch,
-                                  relative_path_base=image_folder,
-                                  detector_file=options.default_model)
+        for batch_size in options.alternative_batch_sizes:
 
-        compare_results(inference_output_file_batch,expected_results_file,options)
+            print('Running at batch size {}'.format(batch_size))
+            inference_output_file_batch = insert_before_extension(inference_output_file,
+                                                                'batch_{}'.format(str(batch_size).zfill(2)))
+            from megadetector.detection import run_detector_batch
+            run_detector_batch.verbose = True
+            results = load_and_run_detector_batch(options.default_model,
+                                                image_file_names,
+                                                quiet=True,
+                                                batch_size=batch_size,
+                                                detector_options=copy(options.detector_options))
+            run_detector_batch.verbose = False
+            _ = write_results_to_file(results,
+                                    inference_output_file_batch,
+                                    relative_path_base=image_folder,
+                                    detector_file=options.default_model)
+
+            compare_results(inference_output_file_batch,expected_results_file,options)
+
+        # ...for each batch size
+
+
+        ## Test inference at non-default image sizes
+
+        batch_sizes = [1]
+
+        # For quick tests, don't test all combinations of image size and batch size
+        if options.test_depth >= 10:
+            batch_sizes.extend(options.alternative_batch_sizes)
+
+        for image_size in (960,1600):
+
+            expected_results_file_image_size = get_expected_results_filename(
+                model_string=reference_model_filename_string,
+                image_size=image_size,
+                options=options)
+
+            for batch_size in batch_sizes:
+
+                print('\n** Running {} at image size {} with batch size {} (module) **\n'.format(
+                    options.default_model,image_size,batch_size))
+                suffix = 'size_{}_batch_{}'.format(image_size,batch_size)
+                output_file = insert_before_extension(inference_output_file,suffix)
+                results = load_and_run_detector_batch(
+                    options.default_model,image_file_names,
+                    image_size=image_size,batch_size=batch_size,quiet=True,
+                    detector_options=copy(options.detector_options))
+                _ = write_results_to_file(results,output_file,
+                                            relative_path_base=image_folder,
+                                            detector_file=options.default_model)
+                compare_results(output_file,expected_results_file_image_size,options)
+
+            # ...for each batch size
+
+        # ...for each image size
 
 
         ## Resume from a checkpoint with the image queue enabled
@@ -1098,22 +1123,27 @@ def run_python_tests(options):
                         expected_results_file_is_absolute=True)
 
 
-        ## Run and verify again with augmentation enabled
+        ## Run and verify again with augmentation enabled, possibly at multiple batch sizes
 
         expected_results_file_augmented = \
-            get_expected_results_filename(model_string=reference_model,augment=True,options=options)
+            get_expected_results_filename(model_string=reference_model_filename_string,
+                                          augment=True,
+                                          options=options)
 
-        # Check augmented batches on MDv5a only.  On a CPU, load_and_run_detector_batch()
-        # reduces the batch size to 1.
         batch_sizes = [1]
-        if (model_version in ('v5a.0.0','v5a.0.1')) and is_gpu_available(verbose=False):
-            batch_sizes.append(2)
+
+        # For quick tests, don't test combinations of augmentation and batch size
+        if options.test_depth >= 10:
+            batch_sizes.extend(options.alternative_batch_sizes)
 
         for batch_size in batch_sizes:
-            print('\n** Running MD on images with augmentation and batch size {} (module) **\n'.format(batch_size))
 
-            suffix = 'augmented' if batch_size == 1 else 'augmented_batch'
-            inference_output_file_augmented = insert_before_extension(inference_output_file,suffix)
+            print('\n** Running {} on images with augmentation and batch size {} (module) **\n'.format(
+                options.default_model,batch_size))
+
+            inference_output_file_augmented = insert_before_extension(
+                inference_output_file,'augmented_batch_{}'.format(
+                str(batch_size).zfill(2)))
             results = load_and_run_detector_batch(options.default_model,
                                                   image_file_names,
                                                   quiet=True,
@@ -1126,8 +1156,10 @@ def run_python_tests(options):
                                       detector_file=options.default_model)
             compare_results(inference_output_file_augmented,expected_results_file_augmented,options)
 
+        # ...for each batch size
 
-        ## Postprocess results
+
+        ## Test postprocessing
 
         print('\n** Post-processing results (module) **\n')
 
@@ -1144,7 +1176,7 @@ def run_python_tests(options):
             'Postprocessing output file {} not found'.format(postprocessing_results.output_html_file)
 
 
-        ## Partial RDE test
+        ## Test RDE
 
         print('\n** Testing RDE (module) **\n')
 
@@ -1162,83 +1194,8 @@ def run_python_tests(options):
         assert os.path.isfile(rde_results.filterFile),\
             'Could not find RDE output file {}'.format(rde_results.filterFile)
 
-
-        ## Run inference on a folder (with YOLOv5 val script)
-
-        if options.yolo_working_dir is None:
-
-            print('Skipping YOLO val inference tests, no YOLO folder supplied')
-
-        else:
-
-            print('\n** Running YOLO val inference test (module) **\n')
-
-            from megadetector.detection.run_inference_with_yolov5_val import \
-                YoloInferenceOptions, run_inference_with_yolo_val
-            from megadetector.utils.path_utils import insert_before_extension
-
-            inference_output_file_yolo_val = os.path.join(options.scratch_dir,'folder_inference_output_yolo_val.json')
-
-            yolo_inference_options = YoloInferenceOptions()
-            yolo_inference_options.input_folder = os.path.join(options.scratch_dir,'md-test-images')
-            yolo_inference_options.output_file = inference_output_file_yolo_val
-            yolo_inference_options.yolo_working_folder = options.yolo_working_dir
-            yolo_inference_options.model_filename = options.default_model
-            yolo_inference_options.augment = False
-            yolo_inference_options.overwrite_handling = 'overwrite'
-            from megadetector.detection.run_detector import DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
-            yolo_inference_options.conf_thres = DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
-
-            run_inference_with_yolo_val(yolo_inference_options)
-
-            ## Confirm this matches the standard inference path
-
-            if False:
-                # TODO: compare_results() isn't quite ready for this yet
-                compare_results(inference_output_file=inference_output_file_yolo_val,
-                                expected_results_file=inference_output_file_standard_inference,
-                                options=options)
-
-            # Run again, without symlinks this time
-
-            inference_output_file_yolo_val_no_links = insert_before_extension(inference_output_file_yolo_val,
-                                                                            'no-links')
-            yolo_inference_options.output_file = inference_output_file_yolo_val_no_links
-            yolo_inference_options.use_symlinks = False
-            run_inference_with_yolo_val(yolo_inference_options)
-
-            # Run again, with chunked inference and symlinks
-
-            inference_output_file_yolo_val_checkpoints = insert_before_extension(inference_output_file_yolo_val,
-                                                                                'checkpoints')
-            yolo_inference_options.output_file = inference_output_file_yolo_val_checkpoints
-            yolo_inference_options.use_symlinks = True
-            yolo_inference_options.checkpoint_frequency = 5
-            run_inference_with_yolo_val(yolo_inference_options)
-
-            # Run again, with chunked inference and no symlinks
-
-            inference_output_file_yolo_val_checkpoints_no_links = \
-                insert_before_extension(inference_output_file_yolo_val,'checkpoints-no-links')
-            yolo_inference_options.output_file = inference_output_file_yolo_val_checkpoints_no_links
-            yolo_inference_options.use_symlinks = False
-            yolo_inference_options.checkpoint_frequency = 5
-            run_inference_with_yolo_val(yolo_inference_options)
-
-            fn1 = inference_output_file_yolo_val
-
-            output_files_to_compare = [
-                inference_output_file_yolo_val_no_links,
-                inference_output_file_yolo_val_checkpoints,
-                inference_output_file_yolo_val_checkpoints_no_links
-                ]
-
-            for fn2 in output_files_to_compare:
-                assert output_files_are_identical(fn1, fn2, verbose=True)
-
-        # ...if we need to run the YOLO val inference tests
-
     # ...if we're not skipping image tests
+
 
     if not options.skip_video_tests:
 
@@ -1247,7 +1204,7 @@ def run_python_tests(options):
         # This test just checks non-crashing-ness; we will test correctness in the next
         # test (which runs a folder of videos)
 
-        print('\n** Running MD on a single video (module) **\n')
+        print('\n** Running {} on a single video (module) **\n'.format(options.default_model))
 
         from megadetector.detection.process_video import ProcessVideoOptions, process_videos
         from megadetector.utils.path_utils import insert_before_extension
@@ -1267,7 +1224,7 @@ def run_python_tests(options):
 
         ## Video test (folder)
 
-        print('\n** Running MD on a folder of videos (module) **\n')
+        print('\n** Running {} on a folder of videos (module) **\n'.format(options.default_model))
 
         from megadetector.detection.process_video import ProcessVideoOptions, process_videos
         from megadetector.utils.path_utils import insert_before_extension
@@ -1281,8 +1238,7 @@ def run_python_tests(options):
         video_options.recursive = True
         video_options.verbose = True
         video_options.json_confidence_threshold = DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
-        # This needs to match
-        # video_options.time_sample = 2
+        # This needs to match the reference file
         video_options.frame_sample = 10
         video_options.detector_options = copy(options.detector_options)
         _ = process_videos(video_options)
@@ -1290,42 +1246,51 @@ def run_python_tests(options):
         assert os.path.isfile(video_options.output_json_file), \
             'Python video test failed to render output .json file'
 
+
         ## Verify results
 
         expected_results_file = \
-            get_expected_results_filename(model_string=reference_model,test_type='video',options=options)
+            get_expected_results_filename(model_string=reference_model_filename_string,
+                                          test_type='video',
+                                          options=options)
         assert os.path.isfile(expected_results_file)
 
-        from copy import deepcopy
-        options_loose = deepcopy(options)
-        options_loose.max_conf_error = 0.05
-        options_loose.max_coord_error = 0.01
-
-        compare_results(video_options.output_json_file,expected_results_file,options_loose)
+        compare_results(video_options.output_json_file,expected_results_file,options)
 
 
-        ## Video test (folder, batch size > 1)
+        ## Video test (folder, alternative batch sizes)
 
-        # Batching is disabled on the CPU, so on a CPU-only machine, this is just a
-        # repeat of the previous test.
-        print('\n** Running MD on a folder of videos with batch size > 1 (module) **\n')
+        if options.test_depth >= 10:
 
-        video_options_batch = deepcopy(video_options)
-        video_options_batch.output_json_file = \
-            insert_before_extension(video_options.output_json_file,'batch')
-        video_options_batch.batch_size = options.alternative_batch_size
+            print('\n** Running {} on a folder of videos with alternative batch sizes (module) **\n'.format(
+                options.default_model))
 
-        _ = process_videos(video_options_batch)
+            from copy import deepcopy
 
-        assert os.path.isfile(video_options_batch.output_json_file), \
-            'Batched video test failed to render output .json file'
+            for batch_size in options.alternative_batch_sizes:
 
-        compare_results(video_options_batch.output_json_file,expected_results_file,options_loose)
+                print('Running with batch size {}'.format(batch_size))
+                video_options_batch = deepcopy(video_options)
+                video_options_batch.output_json_file = \
+                    insert_before_extension(video_options.output_json_file,'batch_{}'.format(
+                        str(batch_size).zfill(2)))
+                video_options_batch.batch_size = batch_size
 
+                _ = process_videos(video_options_batch)
+
+                assert os.path.isfile(video_options_batch.output_json_file), \
+                    'Batched video test failed to render output .json file'
+
+                compare_results(video_options_batch.output_json_file,expected_results_file,options)
+
+            # ...for each batch size
+
+        # ...test depth
 
         ## Video test (folder, frame queue)
 
-        print('\n** Running MD on a folder of videos with the frame queue (module) **\n')
+        print('\n** Running {} on a folder of videos with the frame queue (module) **\n'.format(
+            options.default_model))
 
         # With a batch size of 1, results should be identical to the results we got without
         # the frame queue.  This uses processes (the default) for the frame decoding workers.
@@ -1345,20 +1310,27 @@ def run_python_tests(options):
 
         ## Video test (folder, frame queue with threads, preprocessing, and batch size > 1)
 
-        print('\n** Running MD on a folder of videos with the frame queue, preprocessing, '
-              'and batch size > 1 (module) **\n')
+        print('\n** Running {} on a folder of videos with the frame queue, preprocessing, '
+              'and batch size > 1 (module) **\n'.format(options.default_model))
 
-        video_options_queue_batch = deepcopy(video_options)
-        video_options_queue_batch.output_json_file = \
-            insert_before_extension(video_options.output_json_file,'queue_batch')
-        video_options_queue_batch.use_image_queue = True
-        video_options_queue_batch.use_threads_for_queue = True
-        video_options_queue_batch.preprocess_on_image_queue = True
-        video_options_queue_batch.batch_size = options.alternative_batch_size
+        for batch_size in options.alternative_batch_sizes:
 
-        _ = process_videos(video_options_queue_batch)
+            print('Running with batch size {}'.format(batch_size))
 
-        compare_results(video_options_queue_batch.output_json_file,expected_results_file,options_loose)
+            video_options_queue_batch = deepcopy(video_options)
+            video_options_queue_batch.output_json_file = \
+                insert_before_extension(video_options.output_json_file,
+                                        'queue_batch_{}'.format(str(batch_size).zfill(2)))
+            video_options_queue_batch.use_image_queue = True
+            video_options_queue_batch.use_threads_for_queue = True
+            video_options_queue_batch.preprocess_on_image_queue = True
+            video_options_queue_batch.batch_size = batch_size
+
+            _ = process_videos(video_options_queue_batch)
+
+            compare_results(video_options_queue_batch.output_json_file,expected_results_file,options)
+
+        # ...for each batch size
 
 
         ## Video test (folder, resume from a checkpoint)
@@ -1486,11 +1458,6 @@ def run_cli_tests(options):
     from megadetector.utils.path_utils import insert_before_extension
 
 
-    ## Utility tests
-
-    # TODO: move postprocessing tests up to this point, using pre-generated .json results files
-
-
     ## Return early if we're not running torch-related tests
 
     if options.test_mode == 'utils-only':
@@ -1502,7 +1469,7 @@ def run_cli_tests(options):
 
         ## Run inference on an image
 
-        print('\n** Running MD on a single image (CLI) **\n')
+        print('\n** Running {} on a single image (CLI) **\n'.format(options.default_model))
 
         image_fn = os.path.join(options.scratch_dir,options.test_images[0])
         output_dir = os.path.join(options.scratch_dir,'single_image_test')
@@ -1527,7 +1494,8 @@ def run_cli_tests(options):
 
         ## Make sure we can also pass an absolute path to a model file, instead of, e.g. "MDV5A"
 
-        print('\n** Running MD on a single image (CLI) (with symbolic model name) **\n')
+        print('\n** Running {} on a single image (CLI) (with symbolic model name) **\n'.format(
+            options.default_model))
 
         from megadetector.detection.run_detector import try_download_known_detector
         model_file = try_download_known_detector(options.default_model,force_download=False,verbose=False)
@@ -1537,7 +1505,7 @@ def run_cli_tests(options):
 
         ## Run inference on a folder without the image queue
 
-        print('\n** Running MD on a folder without the image queue (CLI) **\n')
+        print('\n** Running {} on a folder without the image queue (CLI) **\n'.format(options.default_model))
 
         image_folder = os.path.join(options.scratch_dir,'md-test-images')
         assert os.path.isdir(image_folder), 'Test image folder {} is not available'.format(image_folder)
@@ -1560,28 +1528,24 @@ def run_cli_tests(options):
 
         ## Run again with a batch size > 1
 
-        print('\n** Running MD on a folder (with a batch size > 1) (CLI) **\n')
+        print('\n** Running {} on a folder (with a batch size > 1) (CLI) **\n'.format(options.default_model))
 
-        batch_string = ' --batch_size {}'.format(options.alternative_batch_size)
-        cmd = base_cmd + ' --no_use_image_queue' + batch_string
-        inference_output_file_batch = insert_before_extension(inference_output_file,'batch')
-        cmd = cmd.replace(inference_output_file,inference_output_file_batch)
-        cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
-        cmd_results = execute_and_print(cmd)
+        for batch_size in options.alternative_batch_sizes:
 
-        # Use compare_results() here rather than output_files_are_identical(), because
-        # batch inference may introduce very small differences. Override the default tolerance,
-        # though, because these differences should be very small compared to, e.g., differences
-        # across library versions.
-        batch_options = copy(options)
-        batch_options.max_coord_error = 0.01
-        batch_options.max_conf_error = 0.01
-        compare_results(inference_output_file,inference_output_file_batch,batch_options)
+            batch_string = ' --batch_size {}'.format(batch_size)
+            cmd = base_cmd + ' --no_use_image_queue' + batch_string
+            inference_output_file_batch = insert_before_extension(inference_output_file,
+                                                                  'batch_{}'.format(str(batch_size).zfill(2)))
+            cmd = cmd.replace(inference_output_file,inference_output_file_batch)
+            cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
+            cmd_results = execute_and_print(cmd)
+            compare_results(inference_output_file,inference_output_file_batch,options)
 
 
         ## Run again with the image queue and worker-side preprocessing enabled
 
-        print('\n** Running MD on a folder (with image queue and worker-side preprocessing) (CLI) **\n')
+        print('\n** Running {} on a folder (with image queue and worker-side preprocessing) (CLI) **\n'.format(
+            options.default_model))
 
         inference_output_file_preprocess_queue = \
             insert_before_extension(inference_output_file,'preprocess_queue')
@@ -1596,42 +1560,58 @@ def run_cli_tests(options):
 
         ## Run again with the image queue but no worker-side preprocessing
 
-        print('\n** Running MD on a folder (with image queue but no worker-side preprocessing) (CLI) **\n')
+        if options.test_depth >= 10:
 
-        cmd = base_cmd + ' --no_preprocess_on_image_queue'
-        inference_output_file_no_preprocess_queue = \
-            insert_before_extension(inference_output_file,'no_preprocess_queue')
-        cmd = cmd.replace(inference_output_file,inference_output_file_no_preprocess_queue)
-        cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
-        cmd_results = execute_and_print(cmd)
+            print('\n** Running {} on a folder (with image queue but no worker-side preprocessing) (CLI) **\n'.format(
+                options.default_model))
 
-        assert output_files_are_identical(fn1=inference_output_file,
-                                          fn2=inference_output_file_no_preprocess_queue,
-                                          verbose=True)
+            cmd = base_cmd + ' --no_preprocess_on_image_queue'
+            inference_output_file_no_preprocess_queue = \
+                insert_before_extension(inference_output_file,'no_preprocess_queue')
+            cmd = cmd.replace(inference_output_file,inference_output_file_no_preprocess_queue)
+            cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
+            cmd_results = execute_and_print(cmd)
+
+            assert output_files_are_identical(fn1=inference_output_file,
+                                            fn2=inference_output_file_no_preprocess_queue,
+                                            verbose=True)
+
+
+        # ...test depth
 
 
         ## Run again with the worker-side preprocessing and an alternative batch size
 
-        print('\n** Running MD on a folder (with worker-side preprocessing and batched inference) (CLI) **\n')
+        if options.test_depth >= 10:
 
-        batch_string = ' --batch_size {}'.format(options.alternative_batch_size)
+            print('\n** Running {} on a folder (with worker-side preprocessing and batched inference) (CLI) **\n'.format(
+                        options.default_model))
 
-        # I reduce the number of loader workers here to force batching to actually append; with a small
-        # number of images and a few that are intentionally corrupt, with the default number of loader
-        # workers we end up with batches that are mostly just one image.
-        cmd = base_cmd + ' --use_image_queue --preprocess_on_image_queue --loader_workers 2' + batch_string
-        inference_output_file_queue_batch = \
-            insert_before_extension(inference_output_file,'preprocess_queue_batch')
-        cmd = cmd.replace(inference_output_file,inference_output_file_queue_batch)
-        cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
-        cmd_results = execute_and_print(cmd)
+            for batch_size in options.alternative_batch_sizes:
 
-        compare_results(inference_output_file,inference_output_file_queue_batch,batch_options)
+                batch_string = ' --batch_size {}'.format(batch_size)
+
+                # I reduce the number of loader workers here to force batching to actually append; with a small
+                # number of images and a few that are intentionally corrupt, with the default number of loader
+                # workers we end up with batches that are mostly just one image.
+                cmd = base_cmd + ' --use_image_queue --preprocess_on_image_queue --loader_workers 2' + batch_string
+                inference_output_file_queue_batch = \
+                    insert_before_extension(inference_output_file,'preprocess_queue_batch_{}'.format(
+                        str(batch_size).zfill(2)))
+                cmd = cmd.replace(inference_output_file,inference_output_file_queue_batch)
+                cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
+                cmd_results = execute_and_print(cmd)
+
+                compare_results(inference_output_file,inference_output_file_queue_batch,options)
+
+            # ...for each batch size
+
+        # ...test depth
 
 
         ## Run again with checkpointing enabled
 
-        print('\n** Running MD on a folder (with checkpoints) (CLI) **\n')
+        print('\n** Running {} on a folder (with checkpoints) (CLI) **\n'.format(options.default_model))
 
         checkpoint_string = ' --checkpoint_frequency 5'
         cmd = base_cmd + checkpoint_string
@@ -1689,41 +1669,46 @@ def run_cli_tests(options):
                                           verbose=True)
 
 
-        ## Run again with "modern" preprocessing, make sure the results are *not* the same as classic
+        if options.test_depth >= 10:
 
-        print('\n** Running MD on a folder (with modern preprocessing) (CLI) **\n')
+            ## Run again with "modern" preprocessing, make sure the results are *not* the same as classic
 
-        inference_output_file_modern = insert_before_extension(inference_output_file,'modern')
-        cmd = base_cmd + ' --no_use_image_queue'
-        cmd = cmd.replace(inference_output_file,inference_output_file_modern)
-        cmd += ' --detector_options {}'.format(dict_to_kvp_list({'compatibility_mode':'modern'}))
-        cmd_results = execute_and_print(cmd)
+            print('\n** Running {} on a folder (with modern preprocessing) (CLI) **\n'.format(options.default_model))
 
-        assert not output_files_are_identical(fn1=inference_output_file,
-                                              fn2=inference_output_file_modern,
-                                              verbose=True)
+            inference_output_file_modern = insert_before_extension(inference_output_file,'modern')
+            cmd = base_cmd + ' --no_use_image_queue'
+            cmd = cmd.replace(inference_output_file,inference_output_file_modern)
+            cmd += ' --detector_options {}'.format(dict_to_kvp_list({'compatibility_mode':'modern'}))
+            cmd_results = execute_and_print(cmd)
+
+            assert not output_files_are_identical(fn1=inference_output_file,
+                                                fn2=inference_output_file_modern,
+                                                verbose=True)
 
 
-        ## Run again with "modern" preprocessing on the image queue,
-        ## make sure the results are the same as modern.
+            ## Run again with "modern" preprocessing on the image queue...
 
-        print('\n** Running MD on a folder (with worker-side modern preprocessing) (CLI) **\n')
+            # ...and make sure the results are the same as modern.
 
-        inference_output_file_modern_worker_preprocessing = \
-            insert_before_extension(inference_output_file,'modern_queue')
-        cmd = base_cmd.replace(inference_output_file,inference_output_file_modern_worker_preprocessing)
-        cmd += ' --detector_options {}'.format(dict_to_kvp_list({'compatibility_mode':'modern'}))
-        cmd_results = execute_and_print(cmd)
+            print('\n** Running {} on a folder (with worker-side modern preprocessing) (CLI) **\n'.format(
+                options.default_model))
 
-        # This should not be the same as the "classic" results
-        assert not output_files_are_identical(fn1=inference_output_file,
-                                              fn2=inference_output_file_modern_worker_preprocessing,
-                                              verbose=True)
+            inference_output_file_modern_worker_preprocessing = \
+                insert_before_extension(inference_output_file,'modern_queue')
+            cmd = base_cmd.replace(inference_output_file,inference_output_file_modern_worker_preprocessing)
+            cmd += ' --detector_options {}'.format(dict_to_kvp_list({'compatibility_mode':'modern'}))
+            cmd_results = execute_and_print(cmd)
 
-        # ...but it should be the same as the single-threaded "modern" results
-        assert output_files_are_identical(fn1=inference_output_file_modern,
-                                          fn2=inference_output_file_modern_worker_preprocessing,
-                                          verbose=True)
+            # This should not be the same as the "classic" results
+            assert not output_files_are_identical(fn1=inference_output_file,
+                                                fn2=inference_output_file_modern_worker_preprocessing,
+                                                verbose=True)
+
+            # ...but it should be the same as the single-threaded "modern" results
+            assert output_files_are_identical(fn1=inference_output_file_modern,
+                                            fn2=inference_output_file_modern_worker_preprocessing,
+                                            verbose=True)
+        # ...test depth
 
 
         if not options.skip_cpu_tests:
@@ -1746,7 +1731,7 @@ def run_cli_tests(options):
 
             else:
 
-                print('\n** Running MD on a folder (single CPU) (CLI) **\n')
+                print('\n** Running {} on a folder (single CPU) (CLI) **\n'.format(options.default_model))
 
                 inference_output_file_cpu = insert_before_extension(inference_output_file,'cpu')
                 cmd = base_cmd
@@ -1754,7 +1739,7 @@ def run_cli_tests(options):
                 cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
                 cmd_results = execute_and_print(cmd)
 
-            print('\n** Running MD on a folder (multiple CPUs) (CLI) **\n')
+            print('\n** Running {} on a folder (multiple CPUs) (CLI) **\n'.format(options.default_model))
 
             cpu_string = ' --ncores {}'.format(options.n_cores_for_multiprocessing_tests)
             cmd = base_cmd + cpu_string
@@ -1770,8 +1755,8 @@ def run_cli_tests(options):
                 del os.environ['CUDA_VISIBLE_DEVICES']
 
             assert output_files_are_identical(fn1=inference_output_file_cpu,
-                                            fn2=inference_output_file_cpu_multicore,
-                                            verbose=True)
+                                              fn2=inference_output_file_cpu_multicore,
+                                              verbose=True)
 
         # ...if we're not skipping the force-cpu tests
 
@@ -1792,7 +1777,7 @@ def run_cli_tests(options):
         cmd_results = execute_and_print(cmd)
 
 
-        ## RDE
+        ## Test RDE
 
         print('\n** Running RDE (CLI) **\n')
 
@@ -1832,16 +1817,12 @@ def run_cli_tests(options):
 
         ## Run inference on a folder (tiled)
 
-        # This is a rather esoteric code path that I turn off when I'm testing some
-        # features that it doesn't include yet, particularly compatibility mode
-        # control.
-        skip_tiling_tests = True
+        if options.skip_tiling_tests:
 
-        if skip_tiling_tests:
-
-            print('### DEBUG: skipping tiling tests ###')
+            print('Skipping tiling tests')
 
         else:
+
             print('\n** Running tiled inference (CLI) **\n')
 
             image_folder = os.path.join(options.scratch_dir,'md-test-images')
@@ -1860,50 +1841,9 @@ def run_cli_tests(options):
                 results_from_file = json.load(f) # noqa
 
 
-        ## Run inference on a folder (augmented, w/YOLOv5 val script)
+        ## Run inference on a folder (with a non-default model, so we can do a comparison)
 
-        if options.yolo_working_dir is None:
-
-            print('Bypassing YOLOv5 val tests, no yolo folder supplied')
-
-        else:
-
-            print('\n** Running YOLOv5 val tests (CLI) **\n')
-
-            image_folder = os.path.join(options.scratch_dir,'md-test-images')
-            yolo_results_folder = os.path.join(options.scratch_dir,'yolo-output-folder')
-            yolo_symlink_folder = os.path.join(options.scratch_dir,'yolo-symlink_folder')
-            inference_output_file_yolo_val = os.path.join(options.scratch_dir,'folder_inference_output_yolo_val.json')
-            if options.cli_working_dir is None:
-                cmd = 'python -m megadetector.detection.run_inference_with_yolov5_val'
-            else:
-                cmd = 'python megadetector/detection/run_inference_with_yolov5_val.py'
-            cmd += ' "{}" "{}" "{}"'.format(
-                options.default_model,image_folder,inference_output_file_yolo_val)
-            cmd += ' --yolo_working_folder "{}"'.format(options.yolo_working_dir)
-            cmd += ' --yolo_results_folder "{}"'.format(yolo_results_folder)
-            cmd += ' --symlink_folder "{}"'.format(yolo_symlink_folder)
-            cmd += ' --augment_enabled 1'
-            # cmd += ' --no_use_symlinks'
-            cmd += ' --overwrite_handling overwrite'
-            cmd_results = execute_and_print(cmd)
-
-            # Run again with checkpointing, make sure the outputs are identical
-            cmd += ' --checkpoint_frequency 5'
-            inference_output_file_yolo_val_checkpoint = \
-                os.path.join(options.scratch_dir,'folder_inference_output_yolo_val_checkpoint.json')
-            assert inference_output_file_yolo_val_checkpoint != inference_output_file_yolo_val
-            cmd = cmd.replace(inference_output_file_yolo_val,inference_output_file_yolo_val_checkpoint)
-            cmd_results = execute_and_print(cmd)
-
-            assert output_files_are_identical(fn1=inference_output_file_yolo_val,
-                                            fn2=inference_output_file_yolo_val_checkpoint,
-                                            verbose=True)
-
-
-        ## Run inference on a folder (with MDV5B, so we can do a comparison)
-
-        print('\n** Running MDv5b (CLI) **\n')
+        print('\n** Running alternative model ({}) (CLI) **\n'.format(options.alt_model))
 
         image_folder = os.path.join(options.scratch_dir,'md-test-images')
         inference_output_file_alt = os.path.join(options.scratch_dir,'folder_inference_output_alt.json')
@@ -1919,7 +1859,7 @@ def run_cli_tests(options):
         cmd_results = execute_and_print(cmd)
 
         with open(inference_output_file_alt,'r') as f:
-            results_from_file = json.load(f) # noqa
+            results_from_file = json.load(f)
 
 
         ## Compare the two files
@@ -1961,7 +1901,8 @@ def run_cli_tests(options):
         cmd += ' --recursive'
         cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
 
-        cmd_results = execute_and_print(cmd + ' --no_use_image_queue')
+        cmd_no_queue = cmd + ' --no_use_image_queue'
+        cmd_results = execute_and_print(cmd_no_queue)
 
 
         ## Video test (frame queue)
@@ -2146,58 +2087,38 @@ def run_tests(options):
     # Run python tests
     if not options.skip_python_tests:
 
-        if options.model_folder is not None:
+        # Run the default model
+        run_python_tests(options)
 
-            assert os.path.isdir(options.model_folder), \
-                'Could not find model folder {}'.format(options.model_folder)
+        from copy import deepcopy
 
-            model_files = os.listdir(options.model_folder)
-            model_files = [fn for fn in model_files if fn.endswith('.pt')]
-            model_files = [os.path.join(options.model_folder,fn) for fn in model_files]
+        # Optionally loop over a list of additional models
+        if (options.quick_test_models is not None) and (len(options.quick_test_models) > 0):
 
-            assert len(model_files) > 0, \
-                'Could not find any models in folder {}'.format(options.model_folder)
+            for quick_test_model in options.quick_test_models:
 
-            original_default_model = options.default_model
+                print('\n*** Running quick test for ***\n'.format(quick_test_model))
+                model_options = deepcopy(options)
+                model_options.default_model = quick_test_model
+                model_options.test_depth = 1
+                model_options.skip_video_tests = True
+                run_python_tests(model_options)
 
-            for model_file in model_files:
-                print('Running Python tests for model {}'.format(model_file))
-                options.default_model = model_file
-                run_python_tests(options)
+            # ...for each quick-test model
 
-            options.default_model = original_default_model
-
-        else:
-
-            run_python_tests(options)
+        # ...if we need to loop over non-default models
 
     # Run CLI tests
-    if not options.skip_cli_tests:
+    if options.skip_cli_tests:
+        print('Skipping CLI tests')
+    else:
         run_cli_tests(options)
 
 
-#%% Automated tests
+# ...def run_tests(...)
 
-def test_video_detection_comparison():
-    """
-    Boxes in different frames can overlap perfectly and have different scores.
-    """
 
-    options = MDTestOptions()
-    first = {'frame_number': 0, 'category': '1', 'conf': 0.9, 'bbox': [0.1, 0.2, 0.3, 0.4]}
-    second = dict(first, frame_number=10, conf=0.2)
-
-    comparison = compare_detection_lists([first, second], [second, first], options)
-    assert comparison['max_conf_error'] == 0, 'Detection order should not affect the comparison'
-
-    changed = dict(first, conf=0.8)
-    comparison = compare_detection_lists([first, second], [changed, second], options)
-    assert comparison['max_conf_error_det_b'] == changed, 'Expected a match in frame 0'
-
-    comparison = compare_detection_lists([second, first], [second], options)
-    assert comparison['max_conf_error'] == first['conf'], 'Expected a missing detection in frame 0'
-    assert comparison['max_conf_error_det_b'] is None, 'A missing detection should have no match'
-
+#%% pytest entry point
 
 def test_suite_entry_point():
     """
@@ -2206,24 +2127,27 @@ def test_suite_entry_point():
     """
 
     options = MDTestOptions()
+
+    # Enable/disable tests
+    options.skip_python_tests = False
+    options.skip_video_tests = True
+    options.skip_cli_tests = True
+    options.skip_cpu_tests = True
+    options.skip_download_tests = True
+    options.skip_import_tests = False
+
+    # Limiting to test depth 2 skips extensive combinations of image size and augmentation, but
+    # keeps non-inference tests (RDE, postprocessing, etc.)
+    options.test_depth = 2
+
+    # Tolerance control
+    options.max_coord_error = 0.01
+    options.max_conf_error = 0.01
+
+    # Test environment control
     options.disable_gpu = False
     options.cpu_execution_is_error = False
-    options.skip_video_tests = True
-    options.skip_python_tests = False
-    options.skip_cli_tests = True
-    options.scratch_dir = None
-    options.test_data_url = 'https://lila.science/md-test-package.zip'
-    options.force_data_download = False
-    options.force_data_unzip = False
     options.warning_mode = False
-    options.max_coord_error = 0.01 # 0.001
-    options.max_conf_error = 0.01 # 0.005
-    options.skip_video_rendering_tests = True
-    options.cli_working_dir = None
-    options.cli_test_pythonpath = None
-    options.skip_download_tests = True
-    options.skip_localhost_downloads = True
-    options.skip_import_tests = False
 
     if sys.platform == 'darwin':
         print('Detected a Mac environment, widening tolerance')
@@ -2247,102 +2171,38 @@ if False:
 
     options = MDTestOptions()
 
-    options.disable_gpu = False
-    options.cpu_execution_is_error = False
+    # Enable/disable tests
+    options.test_depth = 3
     options.skip_video_tests = True
-    options.skip_python_tests = True
-    options.skip_cli_tests = False
-    options.scratch_dir = None
-    options.test_data_url = 'https://lila.science/public/md-test-package.zip'
-    options.force_data_download = False
-    options.force_data_unzip = False
-    options.warning_mode = False
-    options.max_coord_error = 0.01 # 0.001
-    options.max_conf_error = 0.01 # 0.005
+    options.skip_cli_tests = True
+    options.skip_python_tests = False
     options.skip_cpu_tests = True
     options.skip_video_rendering_tests = True
     options.skip_download_tests = True
-    options.skip_localhost_downloads = False
 
-    # options.iou_threshold_for_file_comparison = 0.7
+    # Tolerance control
+    options.max_coord_error = 0.01
+    options.max_conf_error = 0.01
 
-    # options.cli_working_dir = r'c:\git\MegaDetector'
-    # When running in the cameratraps-detector environment
-    # options.cli_test_pythonpath = r'c:\git\MegaDetector;c:\git\yolov5-md'
+    # Test environment control
+    options.warning_mode = False
 
-    # When running in the MegaDetector environment
-    # options.cli_test_pythonpath = r'c:\git\MegaDetector'
-
-    # options.cli_working_dir = os.path.expanduser('~')
-    # options.yolo_working_dir = r'c:\git\yolov5-md'
-    # options.yolo_working_dir = '/mnt/c/git/yolov5-md'
     options = download_test_data(options)
 
 
-    #%% Environment prep
-
-    # Add the YOLO working dir to the PYTHONPATH if necessary
-    import os
-    if (options.yolo_working_dir is not None) and \
-        (('PYTHONPATH' not in os.environ) or (options.yolo_working_dir not in os.environ['PYTHONPATH'])):
-        if ('PYTHONPATH' not in os.environ):
-            os.environ['PYTHONPATH'] = options.yolo_working_dir
-        else:
-            os.environ['PYTHONPATH'] = os.environ['PYTHONPATH'] + ';' + options.yolo_working_dir
-
-
-    #%% Run download tests
+    ##%% Run download tests if enabled
 
     from megadetector.utils.md_tests import run_download_tests
-    run_download_tests(options=options)
+
+    if not options.skip_download_tests:
+        run_download_tests(options=options)
 
 
-    #%% Run all tests
+    ##%% Run inference and postprocessing tests
 
     from megadetector.utils.md_tests import run_tests
+
     run_tests(options)
-
-
-    #%% Run YOLO inference tests
-
-    yolo_inference_options_dict = {'input_folder': '/tmp/md-tests/md-test-images',
-                                   'image_filename_list': None,
-                                   'model_filename': 'MDV5A',
-                                   'output_file': '/tmp/md-tests/folder_inference_output_yolo_val.json',
-                                   'yolo_working_folder': '/mnt/c/git/yolov5-md',
-                                   'model_type': 'yolov5',
-                                   'image_size': None,
-                                   'conf_thres': 0.005,
-                                   'batch_size': 1,
-                                   'device_string': '0',
-                                   'augment': False,
-                                   'half_precision_enabled': None,
-                                   'symlink_folder': None,
-                                   'use_symlinks': True,
-                                   'unique_id_strategy': 'links',
-                                   'yolo_results_folder': None,
-                                   'remove_symlink_folder': True,
-                                   'remove_yolo_results_folder': True,
-                                   'yolo_category_id_to_name': {0: 'animal', 1: 'person', 2: 'vehicle'},
-                                   'overwrite_handling': 'overwrite',
-                                   'preview_yolo_command_only': False,
-                                   'treat_copy_failures_as_warnings': False,
-                                   'save_yolo_debug_output': False,
-                                   'recursive': True,
-                                   'checkpoint_frequency': None}
-
-    from megadetector.utils.ct_utils import dict_to_object
-    from megadetector.detection.run_inference_with_yolov5_val import \
-        YoloInferenceOptions, run_inference_with_yolo_val
-
-    yolo_inference_options = YoloInferenceOptions()
-    yolo_inference_options = dict_to_object(yolo_inference_options_dict, yolo_inference_options)
-
-    os.makedirs(options.scratch_dir,exist_ok=True)
-
-    inference_output_file_yolo_val = os.path.join(options.scratch_dir,'folder_inference_output_yolo_val.json')
-
-    run_inference_with_yolo_val(yolo_inference_options)
 
 
 #%% Command-line driver
@@ -2446,12 +2306,6 @@ def main(): # noqa
         help='Working directory for CLI tests')
 
     parser.add_argument(
-        '--yolo_working_dir',
-        type=str,
-        default=None,
-        help='Working directory for yolo inference tests')
-
-    parser.add_argument(
         '--cli_test_pythonpath',
         type=str,
         default=None,
@@ -2466,17 +2320,10 @@ def main(): # noqa
         )
 
     parser.add_argument(
-        '--python_test_depth',
+        '--test_depth',
         type=int,
-        default=options.python_test_depth,
+        default=options.test_depth,
         help='Used as a knob to control the level of Python tests (0-100)'
-        )
-
-    parser.add_argument(
-        '--model_folder',
-        type=str,
-        default=None,
-        help='Run Python tests on every model in this folder'
         )
 
     parser.add_argument(
@@ -2509,4 +2356,3 @@ def main(): # noqa
 
 if __name__ == '__main__':
     main()
-

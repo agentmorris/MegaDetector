@@ -58,7 +58,7 @@ E0
 
 analyze_classification_results.py takes a somewhat lazy approach to statistics computation: it is correct in a world where no categories are parents of other categories, and where each image contains a single species.  The more difficult cases should be handled more carefully, probably with additional options to, e.g., give "partial credit" for higher-level predictions that aren't wrong.  At the very least, explanatory text should be added to the reports to describe how statistics are computed wrt taxonomic levels and multi-species images.
 
-P1
+P2
 
 E1
 
@@ -84,9 +84,9 @@ E2
 
 The [repeat_detections_core](https://github.com/agentmorris/MegaDetector/blob/main/megadetector/postprocessing/repeat_detection_elimination/repeat_detections_core.py) module originally used [pyqtree](https://github.com/karimbahgat/Pyqtree), which was later replaced with the pyqtree-compatible API provided by [fastquadtree](https://github.com/Elan456/fastquadtree).  According to the fastquadtree docs, using its native API (rather than the pyqtree shim) offers a performance benefit, so consider replacing the shim with the native API in repeat_detections_core.
 
-P3
+P2
 
-E2
+E1
 
 !maintenance
 
@@ -149,9 +149,9 @@ E2
 
 compare_classification_results (which visualizes differences between classification files) assigns a single label to every image, so it isn't very helpful in datasets where multi-species images are common.  The work item here is like 5% code, 95% figuring out the most effective way to represent a comparison when multiple species might be present.
 
-P2
+P1
 
-E2
+E3
 
 !feature
 
@@ -160,9 +160,9 @@ E2
 
 run_detector_batch only supports single-GPU (or single-/multi-CPU) inference.  Add multi-GPU inference.  This is P3 because in practice, when using manage_local_batch to create and run jobs, multi-GPU inference is handled naturally by breaking the task up into multiple lists of images.
 
-P1
+P2
 
-E1
+E2
 
 !feature
 
@@ -173,7 +173,7 @@ The [repeat detection elimination](https://github.com/agentmorris/MegaDetector/t
 
 P2
 
-E1
+E2
 
 !feature
 
@@ -195,7 +195,7 @@ In [repeat detection elimination](https://github.com/agentmorris/MegaDetector/tr
 
 P3
 
-E1
+E0
 
 !feature
 
@@ -237,7 +237,7 @@ E2
 
 [run_tiled_inference.py](https://github.com/agentmorris/MegaDetector/blob/main/megadetector/detection/run_tiled_inference.py) currently creates tiles and writes them to disk, then runs the tiles through run_detector_batch like any other folder of images.  This approach requires a lot of extra disk space, and requires writing every pixel to disk.  This was useful during development, but now that this feature is stable, it would be better to do the tiling in memory.
 
-P3
+P1
 E2
 
 !feature
@@ -349,7 +349,6 @@ E2
 
 !docs
 !testing
-!requires-data
 
 
 ## Add quality parameters to visualize_video_output
@@ -369,27 +368,11 @@ E3
 
 Because batch size and image size could be modified between inference calls for YOLO models, these were historically passed as inference-time arguments.  For RF-DETR models, they need to be fixed at load time, which required passing them through via the detector_options argument.  This is fine, but it led to some code redundancy across process_video, run_detector, and run_detector_batch.  I'd like to clean this redundancy up.
 
-P1
-
-E1
-
-!maintenance
-
-
-## Test coverage improvements (inference)
-
-Add tests (including reference results) for alternative inference approaches, including the following:
-
-* Augmentation (with and without batching, which should not impact output)
-* Alternative image sizes (with and without batching, which should not impact output
-* Alternative preprocessing schemes (i.e., compatibility modes) (with and without batching, which should not impact output)
-* Alternative models (mdv1000-redwood, RF-DETR models) (with and without batching, which should not impact output)
-
-P0
+P2
 
 E2
 
-!testing
+!maintenance
 
 
 ## Test coverage improvements (miscellaneous)
@@ -398,7 +381,7 @@ This is a placeholder for generally evaluating md_tests and the pytest harness, 
 
 This item is intended to handle everything not directly related to inference.
 
-P1
+P2
 
 E2
 
@@ -413,6 +396,7 @@ There are a few things I'd like to do to clean up the output format the next tim
 * Assess whether unique classification category names should be required
 * Make a decision on whether "detections" should be absent or null when "failure" is present
 * Make a decision on whether "failure" should be absent or null when detections are present
+* Note to self: see email thread about more explicit representations of taxonomy in the format
 
 This requires not just updating the output format and rev'ing the version number, but:
 
@@ -453,7 +437,7 @@ E2
 
 Currently run_detector_batch has a somewhat separate code path for batch/non-batch inference.  This is just me being conservative: we should be able to treat non-batch inference as batch inference with a batch size of 1 to reduce complexity.  I just want to let things percolate for a bit before I do this.
 
-P1
+P2
 
 E0
 
@@ -498,7 +482,7 @@ E2
 
 With the release of MDv1000, I introduced two preprocessing approaches: "classic" (which matches what we always did for MDv5, and roughly matches YOLOv5's detect.py) and "modern" (which roughly matches YOLOv5's val.py).  Neither is obviously better or worse, but they are different.  There is a separate item for evaluating this difference (and others); this item is just about more properly documenting the difference, and documenting how to invoke each approach.  This would include finding a couple of example images where they produce different results.
 
-P2
+P1
 
 E1
 
@@ -554,7 +538,7 @@ E1
 
 [torch.compile](https://pytorch.org/tutorials/intermediate/torch_compile_tutorial.html) was introduced in 2023, but I haven't evaluated it for MegaDetector (or SpeciesNet).  Evaluate it for both MegaDetector and SpeciesNet.
 
-P1
+P0
 
 E3
 
@@ -621,7 +605,7 @@ E2
 
 ## Allow threaded worker pool in run_detector_batch
 
-Currently the worker pool in run_detector_batch uses processes.  This is the right thing 99% of the time, but when using IPython on Windows, this doesn't always work right.  Most analogous functions elsewhere in the repo support threads instead, add that here too.
+Currently the worker pool in run_detector_batch uses processes.  This is the right thing 99% of the time, but when using IPython on Windows, this doesn't always work right.  Most analogous functions elsewhere in the repo support threads instead, add that here too, and characterize its behavior in a variety of environments, especially IPython in Windows.
 
 P3
 
@@ -658,7 +642,7 @@ When the GPU version of PyTorch is installed, but inference is run on the CPU (t
 
 P3
 
-E2
+E3
 
 !bug
 
@@ -703,7 +687,7 @@ md_to_labelme is critical to accelerated creation of MD training data, I'd like 
 1. Support classification data
 2. Support variable confidence thresholds across classes
 
-P1
+P3
 
 E1
 
@@ -758,7 +742,7 @@ run_detector_batch (arguably the most important module in the repo) has super-lo
 
 P3
 
-E1
+E2
 
 !maintenance
 
@@ -791,7 +775,7 @@ Currently load_model() decides which object to instantiate based on file extensi
 
 P3
 
-E3
+E2
 
 !maintenance
 
@@ -804,7 +788,7 @@ manage_local_batch contains a check indicating that preprocess_on_image_queue is
 
 I'm not sure these are still incompatible; double-check on this.  This is not really an important issue in manage_local_batch, but I'm marking this as P1 because I'm increasingly using "modern" preprocessing and want to make sure it's compatible with all the same options that "classic" preprocessing supports.
 
-P1
+P2
 
 E0
 
@@ -824,7 +808,7 @@ E1
 
 ## Standardize module naming in the data_management subpackage
 
-We use "coco_db", "json"db", "coco_database", etc. interchangeably in module names; standardize these, probably to "coco_db".
+We use "coco_db", "json_db", "coco_database", etc. interchangeably in module names; standardize these, probably to "coco_db".
 
 P3
 
@@ -833,27 +817,15 @@ E0
 !maintenance
 
 
-## Parallelize LILA .csv generation
+## Optimize LILA .csv generation
 
-Parallelize the main loop in generate_lila_per_image_labels.py.
+Parallelize (or otherwise accelerate) the main loop in generate_lila_per_image_labels.py.
 
-P2
+P3
 
-E0
+E1
 
 !lila
-
-
-## Add TODO validation to testing/linting
-
-Validate this file (TODO.md) during testing/linting.
-
-P1
-
-E0
-
-!maintenance
-!testing
 
 
 ## Support variable-encoding Bushnell camera videos
@@ -869,25 +841,11 @@ E0
 
 ## Remove deprecated API folder
 
-The "api" folder no longer hosts any APIs, just documentation.  Remove this folder and put the contents somewhere sensible.  Consider deprecating the "classification" folder in the same cleanup pass.
+The "api" folder no longer hosts any APIs, just documentation.  Remove this folder and put the contents somewhere sensible.
 
 P2
 
 E0
 
 !docs
-
-
-## Avoid carrying original images around when they aren't necessary
-
-[PR 256](https://github.com/agentmorris/MegaDetector/pull/256) points out that even when we are processing images on the loader queue, we are passing the original images around just to later extract metadata, which is unnecessary memory overhead.  That PR solved it by selectively not passing the original image, but the more complete solution is probably to never store the original image once it's been preprocessed, and just pass the metadata that downstream code needs, for both images and video.
-
-An agent-authored note for the next agent to look at regarding this issue is available [here](https://github.com/agentmorris/MegaDetector/blob/main/agent-notes/drop-processed-image-copies.md).
-
-!name[drop-processed-image-copies]
-
-P1
-
-E2
-
-!optimization
+!admin
