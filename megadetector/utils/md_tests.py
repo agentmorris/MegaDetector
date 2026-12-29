@@ -298,6 +298,21 @@ def download_test_data(options=None):
     options.test_videos = [fn for fn in options.test_videos if \
                            os.path.isfile(os.path.join(scratch_dir,fn))]
 
+    # Choose the image we'll use for single-image tests.  Some of the subfolders contain
+    # images that are intentionally corrupt, so only use images from the root of the
+    # md-test-images folder.  Sort first, because glob() doesn't guarantee an order.
+    single_image_candidates = sorted([fn for fn in options.test_images if \
+                                      os.path.dirname(fn) == 'md-test-images'])
+    assert len(single_image_candidates) > 0, 'No images found in the root of md-test-images'
+    options.single_test_image = single_image_candidates[0]
+
+    # Choose the video we'll use for single-video tests, using the same approach
+    single_video_candidates = sorted([fn for fn in options.test_videos if \
+                                      os.path.dirname(fn) == 'md-test-images/video-samples'])
+    assert len(single_video_candidates) > 0, \
+        'No videos found in the root of md-test-images/video-samples'
+    options.single_test_video = single_video_candidates[0]
+
     print('Finished unzipping and enumerating test data')
 
     return options
@@ -944,7 +959,7 @@ def run_python_tests(options):
         print('\n** Running {} on a single image (module) **\n'.format(options.default_model))
 
         from megadetector.visualization import visualization_utils as vis_utils # noqa
-        image_fn = os.path.join(options.scratch_dir,options.test_images[0])
+        image_fn = os.path.join(options.scratch_dir,options.single_test_image)
         model = run_detector.load_detector(options.default_model,
                                            detector_options=copy(options.detector_options))
         pil_im = vis_utils.load_image(image_fn)
@@ -1240,7 +1255,7 @@ def run_python_tests(options):
 
         video_options = ProcessVideoOptions()
         video_options.model_file = options.default_model
-        video_options.input_video_file = os.path.join(options.scratch_dir,options.test_videos[0])
+        video_options.input_video_file = os.path.join(options.scratch_dir,options.single_test_video)
         video_options.output_json_file = os.path.join(options.scratch_dir,'single_video_output.json')
         video_options.frame_sample = 10
         video_options.detector_options = copy(options.detector_options)
@@ -1504,7 +1519,7 @@ def run_cli_tests(options):
 
         print('\n** Running {} on a single image (CLI) **\n'.format(options.default_model))
 
-        image_fn = os.path.join(options.scratch_dir,options.test_images[0])
+        image_fn = os.path.join(options.scratch_dir,options.single_test_image)
         output_dir = os.path.join(options.scratch_dir,'single_image_test')
         if options.cli_working_dir is None:
             cmd = 'python -m megadetector.detection.run_detector'
