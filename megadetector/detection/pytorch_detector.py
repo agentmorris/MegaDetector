@@ -891,7 +891,13 @@ class PTDetector:
             # newer models, we run into an issue because the "Model" class became
             # "DetectionModel".  New YOLOv5 code handles this case by just setting them
             # to be the same, so doing that externally doesn't seem *that* rude.
-            if "Can't get attribute 'DetectionModel'" in str(e):
+            #
+            # The text of this error depends on the Python version, but it's typically
+            # something like:
+            #
+            # Can't get attribute 'DetectionModel' (Python <= 3.13)
+            # module 'models.yolo' has no attribute 'DetectionModel' (Python 3.14)
+            if isinstance(e,AttributeError) and ('DetectionModel' in str(e)):
                 print('Forward-compatibility issue detected, patching')
                 from models import yolo # type: ignore
                 yolo.DetectionModel = yolo.Model
