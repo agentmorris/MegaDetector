@@ -878,7 +878,7 @@ class PTDetector:
                     except ImportError:
                         pass
 
-        # AddaxAI depends on this printout, don't remove it
+        # AddaxAI and md_tests depend on this printout, don't remove or change it
         print('PTDetector using device {}'.format(str(self.device).lower()))
 
         try:
@@ -891,7 +891,13 @@ class PTDetector:
             # newer models, we run into an issue because the "Model" class became
             # "DetectionModel".  New YOLOv5 code handles this case by just setting them
             # to be the same, so doing that externally doesn't seem *that* rude.
-            if "Can't get attribute 'DetectionModel'" in str(e):
+            #
+            # The text of this error depends on the Python version, but it's typically
+            # something like:
+            #
+            # Can't get attribute 'DetectionModel' (Python <= 3.13)
+            # module 'models.yolo' has no attribute 'DetectionModel' (Python 3.14)
+            if isinstance(e,AttributeError) and ('DetectionModel' in str(e)):
                 print('Forward-compatibility issue detected, patching')
                 from models import yolo # type: ignore
                 yolo.DetectionModel = yolo.Model
@@ -1407,6 +1413,10 @@ class PTDetector:
                     else:
                         api_box = ct_utils.round_float_array(api_box, precision=COORD_DIGITS)
                         conf = ct_utils.round_float(conf.tolist(), precision=CONF_DIGITS)
+
+                    # Ignore boxes with zero width or height
+                    if (api_box[2] <= 0) or (api_box[3] <= 0):
+                        continue
 
                     category_id = str(int(cls.tolist()) + self.category_id_offset)
                     if category_id not in self.detection_categories:
