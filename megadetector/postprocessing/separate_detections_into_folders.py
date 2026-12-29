@@ -87,6 +87,8 @@ from functools import partial
 from tqdm import tqdm
 
 from megadetector.utils.ct_utils import args_to_object
+from megadetector.utils.ct_utils import make_test_folder
+from megadetector.utils.ct_utils import write_json
 from megadetector.utils.string_utils import is_float
 from megadetector.utils.path_utils import remove_empty_folders
 from megadetector.detection.run_detector import get_typical_confidence_threshold_from_results
@@ -376,7 +378,7 @@ def _process_detections(im,options):
                 # Multiple categories on our list, or a category on our list and
                 # one or more categories that are not on our list
                 elif (len(classification_categories_above_threshold) > 1) or \
-                     (len(unlisted_classification_categories_above_threshold) > 1):
+                     (len(unlisted_classification_categories_above_threshold) > 0):
                     classification_folder_name = 'multiple'
 
                 # Just a single category on our list
@@ -791,3 +793,88 @@ def main(): # noqa
 
 if __name__ == '__main__':
     main()
+
+
+#%% Tests
+
+def test_classification_folder_separation():
+    """
+    Test that images are assigned to the correct folder within "animals" when we're
+    using classification-based folder separation.
+    """
+
+    test_folder = make_test_folder(subfolder='separate_detections_into_folders_tests')
+
+    try:
+
+        # Each test case is a list of (detection confidence, category name, classification
+        # confidence) tuples, followed by the expected folder name.  "deer" and "cow" get their
+        # own folders, "bird" and "bear" don't.
+        test_cases = {
+            'deer.jpg':([(0.9,'deer',0.95)],'deer'),
+            'two_deer.jpg':([(0.9,'deer',0.95),(0.8,'deer',0.9)],'deer'),
+            'deer_cow.jpg':([(0.9,'deer',0.95),(0.8,'cow',0.9)],'multiple'),
+            'deer_bird.jpg':([(0.9,'deer',0.95),(0.8,'bird',0.9)],'multiple'),
+            'deer_bird_bear.jpg':([(0.9,'deer',0.95),(0.8,'bird',0.9),(0.7,'bear',0.9)],'multiple'),
+            'deer_low_confidence_bird.jpg':([(0.9,'deer',0.95),(0.8,'bird',0.4)],'deer'),
+            'deer_bird_low_confidence_detection.jpg':([(0.9,'deer',0.95),(0.05,'bird',0.9)],'deer'),
+            'low_confidence_deer_bird.jpg':([(0.9,'deer',0.6),(0.8,'bird',0.9)],'unclassified'),
+            'bird_bear.jpg':([(0.9,'bird',0.95),(0.8,'bear',0.9)],'unclassified')
+        }
+
+        classification_categories = {'0':'deer','1':'cow','2':'bird','3':'bear'}
+        category_name_to_id = {v: k for k, v in classification_categories.items()}
+
+        input_folder = os.path.join(test_folder,'input')
+        output_folder = os.path.join(test_folder,'output')
+        results_file = os.path.join(test_folder,'results.json')
+        os.makedirs(input_folder,exist_ok=True)
+
+        images = []
+
+        for fn in test_cases:
+
+            # Images are only copied, so they don't need to be valid images
+            with open(os.path.join(input_folder,fn),'w') as f:
+                f.write(fn)
+
+            detections = []
+            for detection_conf,category_name,classification_conf in test_cases[fn][0]:
+                detections.append({
+                    'category':'1',
+                    'conf':detection_conf,
+                    'bbox':[0.1,0.1,0.2,0.2],
+                    'classifications':[[category_name_to_id[category_name],classification_conf]]
+                })
+            images.append({'file':fn,'detections':detections})
+
+        # ...for each test case
+
+        results = {
+            'info':{'format_version':'1.3','detector':'synthetic_detector'},
+            'detection_categories':{'1':'animal','2':'person','3':'vehicle'},
+            'classification_categories':classification_categories,
+            'images':images
+        }
+        write_json(results_file,results)
+
+        options = SeparateDetectionsIntoFoldersOptions()
+        options.results_file = results_file
+        options.base_input_folder = input_folder
+        options.base_output_folder = output_folder
+        options.threshold = 0.2
+        options.classification_thresholds = 'deer=0.75,cow=0.75'
+
+        separate_detections_into_folders(options)
+
+        for fn in test_cases:
+            expected_folder = test_cases[fn][1]
+            expected_file = os.path.join(output_folder,'animals',expected_folder,fn)
+            assert os.path.isfile(expected_file), \
+                'Image {} was not placed in folder {}'.format(fn,expected_folder)
+
+    finally:
+
+        shutil.rmtree(test_folder,ignore_errors=True)
+
+# ...def test_classification_folder_separation(...)
