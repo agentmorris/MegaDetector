@@ -1,3 +1,5 @@
+#%% Header
+
 """
 
 test_postprocessing_options_in_output.py
@@ -23,7 +25,7 @@ from megadetector.postprocessing.repeat_detection_elimination.repeat_detections_
     find_repeat_detections)
 from megadetector.utils.ct_utils import image_file_to_camera_folder
 from megadetector.utils.ct_utils import make_test_folder
-from megadetector.utils.ct_utils import options_to_dict
+from megadetector.utils.ct_utils import object_to_dict
 from megadetector.utils.ct_utils import write_json
 
 
@@ -50,9 +52,9 @@ def _create_results(n_images=3):
 
 #%% Tests
 
-def test_options_to_dict():
+def test_object_to_dict():
     """
-    Test the conversion of options objects to .json-friendly dicts.
+    Test the conversion of RDE options objects to .json-friendly dicts.
     """
 
     options = RepeatDetectionOptions()
@@ -61,7 +63,7 @@ def test_options_to_dict():
     options.otherDetectionsColors = [(105,105,105,100)]
     options.pbar = object()
 
-    d = options_to_dict(options,exclude_fields=['pbar'])
+    d = object_to_dict(options,exclude_fields=['pbar'])
 
     assert 'pbar' not in d
     assert d['iouThreshold'] == 0.5
@@ -70,7 +72,7 @@ def test_options_to_dict():
     assert json.loads(json.dumps(d)) == d
 
     # Private fields are left out
-    d = options_to_dict(ClassificationSmoothingOptions())
+    d = object_to_dict(ClassificationSmoothingOptions())
     assert not any(k.startswith('_') for k in d)
 
 
@@ -116,7 +118,7 @@ def test_smoothing_options_in_output():
 
 def test_repeat_detection_options_in_output():
     """
-    Test that repeat detection elimination records its options, but not the image folder.
+    Test that repeat detection elimination records its options, but not local paths.
     """
 
     test_folder = make_test_folder(subfolder='rde_options_in_output')
@@ -138,7 +140,7 @@ def test_repeat_detection_options_in_output():
 
     rde_options = d['info']['repeat_detection_elimination_options']
     assert rde_options['occurrenceThreshold'] == 3
-    for field_name in ('pbar','imageBase','outputBase'):
+    for field_name in ('pbar','imageBase','outputBase','filterFileToLoad','filteredFileListToLoad'):
         assert field_name not in rde_options
 
     assert d['info']['detector'] == 'test_detector'

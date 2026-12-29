@@ -1,3 +1,5 @@
+#%% Header
+
 """
 
 classification_postprocessing.py
@@ -27,7 +29,7 @@ from megadetector.utils.ct_utils import sort_dictionary_by_value
 from megadetector.utils.ct_utils import sort_dictionary_by_key
 from megadetector.utils.ct_utils import invert_dictionary
 from megadetector.utils.ct_utils import write_json
-from megadetector.utils.ct_utils import options_to_dict
+from megadetector.utils.ct_utils import object_to_dict
 
 from megadetector.postprocessing.validate_batch_results import \
     validate_batch_results, ValidateBatchResultsOptions
@@ -948,7 +950,7 @@ def smooth_classification_results_image_level(input_file,output_file=None,option
 
     if 'info' not in d:
         d['info'] = {}
-    d['info']['image_level_smoothing_options'] = options_to_dict(options)
+    d['info']['image_level_smoothing_options'] = object_to_dict(options)
 
 
     ## Write output
@@ -1139,7 +1141,7 @@ def smooth_classification_results_sequence_level(input_file,
 
     if 'info' not in d:
         d['info'] = {}
-    d['info']['sequence_level_smoothing_options'] = options_to_dict(options)
+    d['info']['sequence_level_smoothing_options'] = object_to_dict(options)
 
 
     ## Write output

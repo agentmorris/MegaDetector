@@ -1,3 +1,5 @@
+#%% Header
+
 """
 
 ct_utils.py
@@ -168,53 +170,51 @@ def pretty_print_object(obj, b_print=True):
     return s
 
 
-def _to_json_compatible(v):
+def _json_default(v):
     """
-    Recursively converts [v] to something json.dump can write: containers are converted
-    element by element, numpy scalars become Python scalars, functions become their
-    qualified names, and anything else that isn't a basic type becomes a string.
+    Handler for values that json.dumps can't represent, used by object_to_dict().  Converts
+    numpy values to the equivalent Python values, functions to their full names (e.g.
+    "megadetector.utils.ct_utils.is_list_sorted"), and anything else to a string.
     """
 
-    if (v is None) or isinstance(v, (bool, int, float, str)):
-        return v
-    if isinstance(v, np.generic):
-        return v.item()
-    if isinstance(v, dict):
-        return {str(k): _to_json_compatible(x) for k, x in v.items()}
-    if isinstance(v, (list, tuple, set)):
-        return [_to_json_compatible(x) for x in v]
-    if callable(v) and hasattr(v, '__qualname__'):
-        module = getattr(v, '__module__', None)
-        return v.__qualname__ if module is None else '{}.{}'.format(module, v.__qualname__)
+    if isinstance(v, (np.generic, np.ndarray)):
+        return v.tolist()
+    if inspect.isroutine(v):
+        return '{}.{}'.format(v.__module__, v.__qualname__)
     return str(v)
 
 
-def options_to_dict(options, exclude_fields=None):
+def object_to_dict(obj, exclude_fields=None):
     """
-    Converts an options object (e.g. ClassificationSmoothingOptions) to a dict that can be
-    written to .json, typically to record the parameters used to produce a results file in
-    that file's "info" field.  Skips fields starting with _.
+    Converts an object to a dict that can be written to .json.  Typically used to save
+    options objects (e.g. ClassificationSmoothingOptions).
+
+    Limitations:
+
+    * Only includes attributes that were set on the object itself (typically in __init__), not
+      class-level attributes or properties.
+    * Does not recurse into custom objects; if a field contains another custom object, that
+      field is converted to a string.
+    * Only supports objects that work with vars(), i.e. instances of typical classes, but not
+      ints, lists, dicts, or instances of classes that use __slots__.
 
     Args:
-        options (object): the options object to convert
-        exclude_fields (list, optional): names of additional fields to leave out, e.g.
-            fields that only hold internal state
+        obj (object): the object to convert
+        exclude_fields (list, optional): names of fields to leave out
 
     Returns:
-        dict: the public fields of [options], with values converted to types .json can
-        represent (functions are stored as their qualified names, other non-basic types
-        as strings)
+        dict: the non-excluded fields of [obj], with values converted to types .json can
+        represent (functions and non-basic types are stored as strings)
     """
 
     if exclude_fields is None:
         exclude_fields = []
 
-    d = {}
-    for k, v in vars(options).items():
-        if k.startswith('_') or (k in exclude_fields):
-            continue
-        d[k] = _to_json_compatible(v)
-    return d
+    d = {k: v for k, v in vars(obj).items()
+         if not (k.startswith('_') or k in exclude_fields)}
+
+    # Convert to .json and back, so the values we return are all .json-friendly
+    return json.loads(json.dumps(d, default=_json_default))
 
 
 def is_list_sorted(L, reverse=False): # noqa
