@@ -91,7 +91,7 @@ E1
 !maintenance
 
 
-## Support video in postprocessing
+## Video support in postprocessing
 
 postprocess_batch_results currently has no support for video.  When run on a .json file that points to videos, extract frames in a sensible way to generate previews.
 
@@ -171,9 +171,9 @@ E2
 
 The [repeat detection elimination](https://github.com/agentmorris/MegaDetector/tree/main/megadetector/postprocessing/repeat_detection_elimination) pipeline currently uses two main parameters to decide which detections are likely repeating false positives: (1) size and (2) number of repeats.  Time is also strongly indicative of false detections: an identical detection 100 times over a month is much more likely to be a false detection than an identical detection 100 times in an hour.
 
-P2
+P1
 
-E2
+E3
 
 !feature
 
@@ -204,9 +204,9 @@ E0
 
 postprocess_batch_results.py is an absurd use of Pandas right now, and has an absurd level of duplication between the code paths (with/without ground truth, with/without classification results).  This could use a re-write from scratch.
 
-P3
+P1
 
-E2
+E3
 
 !maintenance
 
@@ -224,7 +224,7 @@ E2
 
 ## R wrappers
 
-A substantial number (most?) of our users prefer R, and we're forcing them to run a bunch of Python code.  It would be great to either wrap the inference process in R, or port the inference code to R.  IMO it's not urgent to do this for anything in the MD package other than the inference code.  It would likely be acceptable to provide an R wrapper that launches Python at the CLI; this simplifies the implementation quite a bit compared to porting and/or calling Python directly from R.
+A substantial number (most?) of MegaDetector prefer R, and we're forcing them to run a bunch of Python code.  It would be great to either wrap the inference process in R, or port the inference code to R.  IMO it's not urgent to do this for anything in the MD package other than the inference code.  It would likely be acceptable to provide an R wrapper that launches Python at the CLI; this simplifies the implementation quite a bit compared to porting and/or calling Python directly from R.
 
 P2
 
@@ -345,7 +345,7 @@ There are several knobs the user can turn when trying to squeeze the most accura
 
 P1
 
-E2
+E3
 
 !docs
 !testing
@@ -413,9 +413,9 @@ E3
 
 ## Improve memory efficiency for multicore inference
 
-Right now multi-CPU inference in run_detector_batch loads separate detector instances on each worker.  It's not clear that it's necessary to load the model weights at all, or at least not to *keep* the model weights after initially loading them.  It's also not clear whether a single instance could be shared across all workers.
+It's not clear to me whether we can do a better job sharing weights across workers when doing multi-CPU inference (which isn't common).  Evaluate this, improve memory efficiency if possible.
 
-P2
+P3
 
 E2
 
@@ -454,6 +454,7 @@ P3
 E0
 
 !maintenance
+!admin
 
 
 ## Benchmark timing results for MDv1000 models other than MDv1000-redwood
@@ -500,19 +501,6 @@ E0
 !feature
 
 
-## Revive synchronous (real-time) API
-
-The Flask-based API for serving MD was retired to the archive folder in ~2024 for lack of maintenance, but it turns out that some folks were using it.  The short version of this work item is to bring it out of the archive folder and make sure it doesn't mess up linting and testing.  The stretch goal is to take a look at it and update it for how one would do this in 2025, and to make a nice demo out of it.  I'm assigning an effort level just for the short-term goal.
-
-Whenever we tackle this, also bump gunicorn to >= 23 to address dependabot issues.
-
-P3
-
-E0
-
-!maintenance
-
-
 ## run_md_and_speciesnet improvements
 
 I'm treating all of the following as a single work item, because they're easier to tackle in a single session.
@@ -538,7 +526,7 @@ E1
 
 [torch.compile](https://pytorch.org/tutorials/intermediate/torch_compile_tutorial.html) was introduced in 2023, but I haven't evaluated it for MegaDetector (or SpeciesNet).  Evaluate it for both MegaDetector and SpeciesNet.
 
-P0
+P1
 
 E3
 
@@ -586,7 +574,7 @@ The classification_postprocessing module provides tools for smoothing classifica
 
 P1
 
-E2
+E3
 
 !exploratory
 !feature
@@ -616,9 +604,9 @@ E1
 
 ## Consider changing the default loader workers from threads to processes in run_detector_batch and process_video
 
-Currently load_and_run_detector_batch has a default argument "use_threads_for_queue=True", and process_video has an option use_threads_for_queue = True.  Setting both of these to false speeds things up a bit, at the cost of some risk to some call types (without a __main__ guard) on Windows/Mac.  The current options are the safest.  Consider whether it's worth making the default False (processes rather than threads).  CLIs are not impacted, they have their own defaults.
+Currently load_and_run_detector_batch has a default argument "use_threads_for_queue=True", and process_video has an option "use_threads_for_queue=True".  Setting both of these to False speeds things up a bit, at the cost of some risk to some call types (without a main guard) on Windows/Mac.  The current options are the safest.  Consider whether it's worth making the default False (processes rather than threads).  CLIs are not impacted, they have their own defaults.
 
-P2
+P3
 
 E2
 
@@ -664,7 +652,7 @@ I document class parameters (for publishing with Sphinx) by adding #: tags in th
 
 P3
 
-E3
+E1
 
 !docs
 
@@ -682,14 +670,16 @@ E0
 
 ## Improvements to md_to_labelme
 
-md_to_labelme is critical to accelerated creation of MD training data, I'd like to add two new features:
+md_to_labelme is part of the process by which we create new MD training data, I'd like to add two new features:
 
 1. Support classification data
 2. Support variable confidence thresholds across classes
 
+But more generally, this is a placeholder for optimizing the way labeling and MD interact, particularly via [this labelme fork](https://github.com/agentmorris/labelme).
+
 P3
 
-E1
+E2
 
 !feature
 !training
@@ -716,20 +706,20 @@ This task is two-fold:
 * Assess whether map_location is supported on Apple silicon in recent versions of PyTorch, so we can eliminate the special case
 * Assess whether there is a performance/memory consumption benefit/cost to using map_location.
 
-I last tried switching to use_map_location on mps devices on 2025.08.18, it did not go well.  Dropped to P3 at the time, bumping it back to P2 now that a year has passed.
+I last tried switching to use_map_location on mps devices on 2025.08.18, it did not go well.  Dropped to P3 at the time, bumping it back to P2 now that some time has passed.
 
 P2
 
-E3
+E2
 
 !maintenance
 
 
 ## Remove support for torch 1.x loading
 
-The "weights_only" parameter was added in PyTorch 2.x, and is required for loading MD models.  So as long as we support both PT 1.x and PT 2.x, we have a try/except in pytorch_detector to first try loading with weights_only=False, but then we fall back to omitting this parameter.  If we finally ditch support for PT 1.x, remove this try/except block.
+The "weights_only" parameter was added in PyTorch 2.x, and is required for loading MD models.  So as long as we support both PT 1.x and PT 2.x, we have a try/except in pytorch_detector to first try loading with weights_only=False, but then we fall back to omitting this parameter.  We no longer support PT 1.x, so remove this try/except block.
 
-P3
+P2
 
 E0
 
@@ -745,17 +735,6 @@ P3
 E2
 
 !maintenance
-
-
-## Load class names from detector files if available
-
-Currently we assume MegaDetector classes in run_detector_batch, and we allow custom class mappings via --class_mapping_filename.  Long ago, class names weren't stored in YOLO-style detectors, now they are, so, optionally load class names from detectors.  This doesn't really matter when using MegaDetector, but it removes the hassle of using --class_mapping_filename when using non-MD detectors.
-
-P3
-
-E1
-
-!feature
 
 
 ## Move COCO formatting bells and whistles out of yolo_to_coco
@@ -797,11 +776,13 @@ E0
 
 ## URL cleanup in LILA files
 
-The "camera trap datasets" .csv file (with one row per dataset) and the Big CSV File (with one row per observation) have separate columns for Azure/GCP/AWS URLs.  This is no longer necessary, since all three copies have the same structure now.  This creates potential for errors when I update these files, and bloats the already-giant observations file.  Condense these.
+The ["camera trap datasets" .csv file](http://lila.science/wp-content/uploads/2023/06/lila_camera_trap_datasets.csv) (with one row per dataset) and the Big CSV File (with one row per observation) have separate columns for Azure/GCP/AWS URLs.  This is no longer necessary, since all three copies have the same structure now.  This creates potential for errors when I update these files, and bloats the already-giant observations file.  Condense these.
 
-P2
+Information about the Big CSV File is [here](https://lila.science/taxonomy-mapping-for-camera-trap-data-sets/).
 
-E1
+P1
+
+E2
 
 !lila
 
