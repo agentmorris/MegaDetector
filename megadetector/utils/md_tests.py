@@ -306,6 +306,13 @@ def download_test_data(options=None):
     assert len(single_image_candidates) > 0, 'No images found in the root of md-test-images'
     options.single_test_image = single_image_candidates[0]
 
+    # Choose the video we'll use for single-video tests, using the same approach
+    single_video_candidates = sorted([fn for fn in options.test_videos if \
+                                      os.path.dirname(fn) == 'md-test-images/video-samples'])
+    assert len(single_video_candidates) > 0, \
+        'No videos found in the root of md-test-images/video-samples'
+    options.single_test_video = single_video_candidates[0]
+
     print('Finished unzipping and enumerating test data')
 
     return options
@@ -1248,7 +1255,7 @@ def run_python_tests(options):
 
         video_options = ProcessVideoOptions()
         video_options.model_file = options.default_model
-        video_options.input_video_file = os.path.join(options.scratch_dir,options.test_videos[0])
+        video_options.input_video_file = os.path.join(options.scratch_dir,options.single_test_video)
         video_options.output_json_file = os.path.join(options.scratch_dir,'single_video_output.json')
         video_options.frame_sample = 10
         video_options.detector_options = copy(options.detector_options)
