@@ -972,8 +972,11 @@ def run_python_tests(options):
             ## Verify folder results
 
             # Verify format correctness
-            from megadetector.postprocessing.validate_batch_results import validate_batch_results #noqa
-            validate_batch_results(inference_output_file)
+            from megadetector.postprocessing.validate_batch_results import \
+                validate_batch_results, ValidateBatchResultsOptions
+            validation_options = ValidateBatchResultsOptions()
+            validation_options.raise_errors = True
+            validate_batch_results(inference_output_file,options=validation_options)
 
             # Verify value correctness
             expected_results_file = get_expected_results_filename(model_string=reference_model_filename_string,
@@ -984,13 +987,13 @@ def run_python_tests(options):
             # Make note of this filename, we will use it again later
             inference_output_file_standard_inference = inference_output_file
 
-                    ## Resume from a checkpoint with the image queue enabled
-
         # ...test depth
 
         # In practice this prevents us from re-running postprocessing/RDE tests and process structure
         # tests when we run "quick tests" on alternative models
         if options.test_depth >= 3:
+
+            ## Resume from a checkpoint with the image queue enabled
 
             print('\n** Resuming from a checkpoint with the image queue enabled (module) **\n')
 
@@ -1105,25 +1108,20 @@ def run_python_tests(options):
     # ...basic image tests
 
 
-    if options.test_depth <= 3:
-        print('Basic image tests finished at test depth {}, returning'.format(options.test_depth))
-        return
-
-
     ## Run advanced image tests
 
-    if not options.skip_image_tests:
+    if (not options.skip_image_tests) and (options.test_depth > 3):
 
         ## Run inference with batch sizes > 1
-
-        print('\n** Running {} on a folder of images with alternative batch sizes (module) **\n'.format(
-            options.default_model))
 
         from megadetector.detection.run_detector_batch import \
             load_and_run_detector_batch,write_results_to_file
 
         # Don't bother with alternative batch sizes when no GPU is available
         if gpu_available:
+
+            print('\n** Running {} on a folder of images with alternative batch sizes (module) **\n'.format(
+                        options.default_model))
 
             for batch_size in options.alternative_batch_sizes:
 
@@ -1225,6 +1223,8 @@ def run_python_tests(options):
 
     # ...advanced image tests
 
+
+    ## Run video tests
 
     if not options.skip_video_tests:
 
@@ -1338,11 +1338,11 @@ def run_python_tests(options):
 
         ## Video test (folder, frame queue with threads, preprocessing, and batch size > 1)
 
-        print('\n** Running {} on a folder of videos with the frame queue, preprocessing, '
-              'and batch size > 1 (module) **\n'.format(options.default_model))
-
         # Skip alternative batch sizes when no GPU is available
         if gpu_available:
+
+            print('\n** Running {} on a folder of videos with the frame queue, preprocessing, '
+                          'and batch size > 1 (module) **\n'.format(options.default_model))
 
             for batch_size in options.alternative_batch_sizes:
 
@@ -1519,7 +1519,8 @@ def run_cli_tests(options):
         # subprocesses can see the GPU, not whether the test process can see the GPU
         gpu_available = False
         for s in cmd_results['output']:
-            if 'GPU available: True' in s:
+            s_lower = s.lower()
+            if ('ptdetector using device' in s_lower) and ('cpu' not in s_lower):
                 gpu_available = True
                 break
         if options.cpu_execution_is_error and (not gpu_available):
@@ -1905,6 +1906,7 @@ def run_cli_tests(options):
         from megadetector.postprocessing.validate_batch_results import \
             validate_batch_results, ValidateBatchResultsOptions
         validation_options = ValidateBatchResultsOptions()
+        validation_options.raise_errors = True
         validate_batch_results(inference_output_file_alt,options=validation_options)
 
 

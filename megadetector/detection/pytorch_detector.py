@@ -878,7 +878,7 @@ class PTDetector:
                     except ImportError:
                         pass
 
-        # AddaxAI depends on this printout, don't remove it
+        # AddaxAI and md_tests depend on this printout, don't remove or change it
         print('PTDetector using device {}'.format(str(self.device).lower()))
 
         try:
