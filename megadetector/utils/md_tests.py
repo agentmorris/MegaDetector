@@ -88,6 +88,8 @@ class MDTestOptions:
         self.skip_cpu_tests = False
 
         #: Skip tiling tests
+        #:
+        #: This is still an experimental tool, so not testing this by default
         self.skip_tiling_tests = True
 
         #: Force a specific folder for temporary input/output
@@ -875,6 +877,11 @@ def run_python_tests(options):
     download_test_data(options)
 
 
+    ## Environment
+
+    gpu_available = is_gpu_available(verbose=False)
+
+
     ## Import tests
 
     if not options.skip_import_tests:
@@ -920,7 +927,7 @@ def run_python_tests(options):
         reference_model_filename_string = 'mdv5a'
 
 
-    ## Run image tests
+    ## Run basic image tests
 
     if not options.skip_image_tests:
 
@@ -943,83 +950,213 @@ def run_python_tests(options):
         pil_im = vis_utils.load_image(image_fn)
         result = model.generate_detections_one_image(pil_im) # noqa
 
-        if options.test_depth <= 1:
-            print('End of test depth 1, finished')
-            return
+        if options.test_depth > 1:
+
+            ## Run inference on a folder
+
+            print('\n** Running {} on a folder of images (module) **\n'.format(options.default_model))
+
+            from megadetector.detection.run_detector_batch import \
+                load_and_run_detector_batch,write_results_to_file
+
+            results = load_and_run_detector_batch(options.default_model,
+                                                image_file_names,
+                                                quiet=True,
+                                                detector_options=copy(options.detector_options))
+            _ = write_results_to_file(results,
+                                    inference_output_file,
+                                    relative_path_base=image_folder,
+                                    detector_file=options.default_model)
 
 
-        ## Run inference on a folder
+            ## Verify folder results
 
-        print('\n** Running {} on a folder of images (module) **\n'.format(options.default_model))
+            # Verify format correctness
+            from megadetector.postprocessing.validate_batch_results import validate_batch_results #noqa
+            validate_batch_results(inference_output_file)
 
-        from megadetector.detection.run_detector_batch import \
-            load_and_run_detector_batch,write_results_to_file
-
-        results = load_and_run_detector_batch(options.default_model,
-                                              image_file_names,
-                                              quiet=True,
-                                              detector_options=copy(options.detector_options))
-        _ = write_results_to_file(results,
-                                  inference_output_file,
-                                  relative_path_base=image_folder,
-                                  detector_file=options.default_model)
-
-        ## Verify results
-
-        # Verify format correctness
-        from megadetector.postprocessing.validate_batch_results import validate_batch_results #noqa
-        validate_batch_results(inference_output_file)
-
-        # Verify value correctness
-        expected_results_file = get_expected_results_filename(model_string=reference_model_filename_string,
-                                                              options=options)
-        compare_results(inference_output_file,expected_results_file,options)
+            # Verify value correctness
+            expected_results_file = get_expected_results_filename(model_string=reference_model_filename_string,
+                                                                options=options)
+            compare_results(inference_output_file,expected_results_file,options)
 
 
-        # Make note of this filename, we will use it again later
-        inference_output_file_standard_inference = inference_output_file
+            # Make note of this filename, we will use it again later
+            inference_output_file_standard_inference = inference_output_file
 
-        if options.test_depth <= 2:
-            print('End of test depth 2, finished')
-            return
+                    ## Resume from a checkpoint with the image queue enabled
+
+        # ...test depth
+
+        # In practice this prevents us from re-running postprocessing/RDE tests and process structure
+        # tests when we run "quick tests" on alternative models
+        if options.test_depth >= 3:
+
+            print('\n** Resuming from a checkpoint with the image queue enabled (module) **\n')
+
+            from megadetector.detection.run_detector_batch import load_checkpoint
+
+            # Simulate an interrupted job: pretend that the first half of the images were processed
+            # before the interruption, using results from the standard inference run.
+            with open(inference_output_file_standard_inference,'r') as f:
+                standard_results = json.load(f)
+            relative_filename_to_result = {im['file']:im for im in standard_results['images']}
+
+            sorted_image_file_names = sorted(image_file_names)
+            n_restored_images = len(sorted_image_file_names) // 2
+            restored_image_file_names = set(sorted_image_file_names[0:n_restored_images])
+            restored_results = []
+            for image_file_name in sorted_image_file_names[0:n_restored_images]:
+                relative_filename = os.path.relpath(image_file_name,image_folder).replace('\\','/')
+                restored_result = copy(relative_filename_to_result[relative_filename])
+                restored_result['file'] = image_file_name
+                restored_results.append(restored_result)
+
+            # Remove any checkpoint left over from a previous test run, so we only see
+            # checkpoints written by this run
+            checkpoint_file_queue_resume = os.path.join(options.scratch_dir,
+                                                        'queue_resume_checkpoint.json')
+            if os.path.isfile(checkpoint_file_queue_resume):
+                os.remove(checkpoint_file_queue_resume)
+
+            results = load_and_run_detector_batch(options.default_model,
+                                                image_file_names,
+                                                checkpoint_path=checkpoint_file_queue_resume,
+                                                checkpoint_frequency=5,
+                                                results=list(restored_results),
+                                                use_image_queue=True,
+                                                use_threads_for_queue=True,
+                                                preprocess_on_image_queue=True,
+                                                quiet=True,
+                                                detector_options=copy(options.detector_options))
+
+            # Each image should appear exactly once in the final results
+            result_image_file_names = [r['file'] for r in results]
+            assert len(result_image_file_names) == len(image_file_names), \
+                'Expected {} results after resuming, found {}'.format(
+                    len(image_file_names),len(result_image_file_names))
+            assert set(result_image_file_names) == set(image_file_names), \
+                'Results after resuming do not match the set of input images'
+
+            # Checkpoints written after resuming should include the restored results, not just the
+            # results computed since resuming
+            assert os.path.isfile(checkpoint_file_queue_resume), \
+                'No checkpoint was written when resuming with the image queue enabled'
+            checkpoint_results = load_checkpoint(checkpoint_file_queue_resume)
+            os.remove(checkpoint_file_queue_resume)
+            checkpoint_image_file_names = [r['file'] for r in checkpoint_results]
+            assert len(set(checkpoint_image_file_names)) == len(checkpoint_image_file_names), \
+                'Checkpoint written after resuming contains duplicate results'
+            assert restored_image_file_names.issubset(checkpoint_image_file_names), \
+                'Checkpoint written after resuming is missing restored results'
+            assert len(checkpoint_image_file_names) > n_restored_images, \
+                'Checkpoint written after resuming does not contain any new results'
+
+            # The final results should match the standard results
+            inference_output_file_queue_resume = \
+                insert_before_extension(inference_output_file,'queue_resume')
+            _ = write_results_to_file(results,
+                                    inference_output_file_queue_resume,
+                                    relative_path_base=image_folder,
+                                    detector_file=options.default_model)
+            compare_results(inference_output_file_queue_resume,
+                            inference_output_file_standard_inference,
+                            options,
+                            expected_results_file_is_absolute=True)
 
 
-        ## Run again with a batch size > 1
+            ## Test postprocessing
+
+            print('\n** Post-processing results (module) **\n')
+
+            from megadetector.postprocessing.postprocess_batch_results import \
+                PostProcessingOptions,process_batch_results
+            postprocessing_options = PostProcessingOptions()
+
+            postprocessing_options.md_results_file = inference_output_file
+            postprocessing_options.output_dir = os.path.join(options.scratch_dir,'postprocessing_output')
+            postprocessing_options.image_base_dir = image_folder
+
+            postprocessing_results = process_batch_results(postprocessing_options)
+            assert os.path.isfile(postprocessing_results.output_html_file), \
+                'Postprocessing output file {} not found'.format(postprocessing_results.output_html_file)
+
+
+            ## Test RDE
+
+            print('\n** Testing RDE (module) **\n')
+
+            from megadetector.postprocessing.repeat_detection_elimination.repeat_detections_core import \
+                RepeatDetectionOptions, find_repeat_detections
+
+            rde_options = RepeatDetectionOptions()
+            rde_options.occurrenceThreshold = 2
+            rde_options.confidenceMin = 0.001
+            rde_options.outputBase = os.path.join(options.scratch_dir,'rde_working_dir')
+            rde_options.imageBase = image_folder
+            rde_output_file = inference_output_file.replace('.json','_filtered.json')
+            assert rde_output_file != inference_output_file
+            rde_results = find_repeat_detections(inference_output_file, rde_output_file, rde_options)
+            assert os.path.isfile(rde_results.filterFile),\
+                'Could not find RDE output file {}'.format(rde_results.filterFile)
+
+        # ...test depth
+
+    # ...basic image tests
+
+
+    if options.test_depth <= 3:
+        print('Basic image tests finished at test depth {}, returning'.format(options.test_depth))
+        return
+
+
+    ## Run advanced image tests
+
+    if not options.skip_image_tests:
+
+        ## Run inference with batch sizes > 1
 
         print('\n** Running {} on a folder of images with alternative batch sizes (module) **\n'.format(
             options.default_model))
 
-        from megadetector.detection.run_detector_batch import load_and_run_detector_batch,write_results_to_file
+        from megadetector.detection.run_detector_batch import \
+            load_and_run_detector_batch,write_results_to_file
 
-        for batch_size in options.alternative_batch_sizes:
+        # Don't bother with alternative batch sizes when no GPU is available
+        if gpu_available:
 
-            print('Running at batch size {}'.format(batch_size))
-            inference_output_file_batch = insert_before_extension(inference_output_file,
-                                                                'batch_{}'.format(str(batch_size).zfill(2)))
-            from megadetector.detection import run_detector_batch
-            run_detector_batch.verbose = True
-            results = load_and_run_detector_batch(options.default_model,
-                                                image_file_names,
-                                                quiet=True,
-                                                batch_size=batch_size,
-                                                detector_options=copy(options.detector_options))
-            run_detector_batch.verbose = False
-            _ = write_results_to_file(results,
-                                    inference_output_file_batch,
-                                    relative_path_base=image_folder,
-                                    detector_file=options.default_model)
+            for batch_size in options.alternative_batch_sizes:
 
-            compare_results(inference_output_file_batch,expected_results_file,options)
+                print('Running at batch size {}'.format(batch_size))
+                inference_output_file_batch = insert_before_extension(inference_output_file,
+                                                                    'batch_{}'.format(str(batch_size).zfill(2)))
+                from megadetector.detection import run_detector_batch
+                run_detector_batch.verbose = True
+                results = load_and_run_detector_batch(options.default_model,
+                                                    image_file_names,
+                                                    quiet=True,
+                                                    batch_size=batch_size,
+                                                    detector_options=copy(options.detector_options))
+                run_detector_batch.verbose = False
+                _ = write_results_to_file(results,
+                                        inference_output_file_batch,
+                                        relative_path_base=image_folder,
+                                        detector_file=options.default_model)
 
-        # ...for each batch size
+                compare_results(inference_output_file_batch,expected_results_file,options)
 
+            # ...for each batch size
+
+        # ...if there is a GPU available
 
         ## Test inference at non-default image sizes
 
         batch_sizes = [1]
 
         # For quick tests, don't test all combinations of image size and batch size
-        if options.test_depth >= 10:
+        #
+        # Also skip alternative batch size tests when there is no GPU available.
+        if gpu_available and (options.test_depth >= 10):
             batch_sizes.extend(options.alternative_batch_sizes)
 
         for image_size in (960,1600):
@@ -1049,81 +1186,6 @@ def run_python_tests(options):
         # ...for each image size
 
 
-        ## Resume from a checkpoint with the image queue enabled
-
-        print('\n** Resuming from a checkpoint with the image queue enabled (module) **\n')
-
-        from megadetector.detection.run_detector_batch import load_checkpoint
-
-        # Simulate an interrupted job: pretend that the first half of the images were processed
-        # before the interruption, using results from the standard inference run.
-        with open(inference_output_file_standard_inference,'r') as f:
-            standard_results = json.load(f)
-        relative_filename_to_result = {im['file']:im for im in standard_results['images']}
-
-        sorted_image_file_names = sorted(image_file_names)
-        n_restored_images = len(sorted_image_file_names) // 2
-        restored_image_file_names = set(sorted_image_file_names[0:n_restored_images])
-        restored_results = []
-        for image_file_name in sorted_image_file_names[0:n_restored_images]:
-            relative_filename = os.path.relpath(image_file_name,image_folder).replace('\\','/')
-            restored_result = copy(relative_filename_to_result[relative_filename])
-            restored_result['file'] = image_file_name
-            restored_results.append(restored_result)
-
-        # Remove any checkpoint left over from a previous test run, so we only see
-        # checkpoints written by this run
-        checkpoint_file_queue_resume = os.path.join(options.scratch_dir,
-                                                    'queue_resume_checkpoint.json')
-        if os.path.isfile(checkpoint_file_queue_resume):
-            os.remove(checkpoint_file_queue_resume)
-
-        results = load_and_run_detector_batch(options.default_model,
-                                              image_file_names,
-                                              checkpoint_path=checkpoint_file_queue_resume,
-                                              checkpoint_frequency=5,
-                                              results=list(restored_results),
-                                              use_image_queue=True,
-                                              use_threads_for_queue=True,
-                                              preprocess_on_image_queue=True,
-                                              quiet=True,
-                                              detector_options=copy(options.detector_options))
-
-        # Each image should appear exactly once in the final results
-        result_image_file_names = [r['file'] for r in results]
-        assert len(result_image_file_names) == len(image_file_names), \
-            'Expected {} results after resuming, found {}'.format(
-                len(image_file_names),len(result_image_file_names))
-        assert set(result_image_file_names) == set(image_file_names), \
-            'Results after resuming do not match the set of input images'
-
-        # Checkpoints written after resuming should include the restored results, not just the
-        # results computed since resuming
-        assert os.path.isfile(checkpoint_file_queue_resume), \
-            'No checkpoint was written when resuming with the image queue enabled'
-        checkpoint_results = load_checkpoint(checkpoint_file_queue_resume)
-        os.remove(checkpoint_file_queue_resume)
-        checkpoint_image_file_names = [r['file'] for r in checkpoint_results]
-        assert len(set(checkpoint_image_file_names)) == len(checkpoint_image_file_names), \
-            'Checkpoint written after resuming contains duplicate results'
-        assert restored_image_file_names.issubset(checkpoint_image_file_names), \
-            'Checkpoint written after resuming is missing restored results'
-        assert len(checkpoint_image_file_names) > n_restored_images, \
-            'Checkpoint written after resuming does not contain any new results'
-
-        # The final results should match the standard results
-        inference_output_file_queue_resume = \
-            insert_before_extension(inference_output_file,'queue_resume')
-        _ = write_results_to_file(results,
-                                  inference_output_file_queue_resume,
-                                  relative_path_base=image_folder,
-                                  detector_file=options.default_model)
-        compare_results(inference_output_file_queue_resume,
-                        inference_output_file_standard_inference,
-                        options,
-                        expected_results_file_is_absolute=True)
-
-
         ## Run and verify again with augmentation enabled, possibly at multiple batch sizes
 
         expected_results_file_augmented = \
@@ -1134,7 +1196,9 @@ def run_python_tests(options):
         batch_sizes = [1]
 
         # For quick tests, don't test combinations of augmentation and batch size
-        if options.test_depth >= 10:
+        #
+        # Also skip alternative batch size tests when no GPU is available.
+        if gpu_available and (options.test_depth >= 10):
             batch_sizes.extend(options.alternative_batch_sizes)
 
         for batch_size in batch_sizes:
@@ -1159,43 +1223,7 @@ def run_python_tests(options):
 
         # ...for each batch size
 
-
-        ## Test postprocessing
-
-        print('\n** Post-processing results (module) **\n')
-
-        from megadetector.postprocessing.postprocess_batch_results import \
-            PostProcessingOptions,process_batch_results
-        postprocessing_options = PostProcessingOptions()
-
-        postprocessing_options.md_results_file = inference_output_file
-        postprocessing_options.output_dir = os.path.join(options.scratch_dir,'postprocessing_output')
-        postprocessing_options.image_base_dir = image_folder
-
-        postprocessing_results = process_batch_results(postprocessing_options)
-        assert os.path.isfile(postprocessing_results.output_html_file), \
-            'Postprocessing output file {} not found'.format(postprocessing_results.output_html_file)
-
-
-        ## Test RDE
-
-        print('\n** Testing RDE (module) **\n')
-
-        from megadetector.postprocessing.repeat_detection_elimination.repeat_detections_core import \
-            RepeatDetectionOptions, find_repeat_detections
-
-        rde_options = RepeatDetectionOptions()
-        rde_options.occurrenceThreshold = 2
-        rde_options.confidenceMin = 0.001
-        rde_options.outputBase = os.path.join(options.scratch_dir,'rde_working_dir')
-        rde_options.imageBase = image_folder
-        rde_output_file = inference_output_file.replace('.json','_filtered.json')
-        assert rde_output_file != inference_output_file
-        rde_results = find_repeat_detections(inference_output_file, rde_output_file, rde_options)
-        assert os.path.isfile(rde_results.filterFile),\
-            'Could not find RDE output file {}'.format(rde_results.filterFile)
-
-    # ...if we're not skipping image tests
+    # ...advanced image tests
 
 
     if not options.skip_video_tests:
@@ -1261,7 +1289,8 @@ def run_python_tests(options):
 
         ## Video test (folder, alternative batch sizes)
 
-        if options.test_depth >= 10:
+        # Skip alternative batch size tests when no GPU is available
+        if gpu_available and (options.test_depth >= 10):
 
             print('\n** Running {} on a folder of videos with alternative batch sizes (module) **\n'.format(
                 options.default_model))
@@ -1312,24 +1341,29 @@ def run_python_tests(options):
         print('\n** Running {} on a folder of videos with the frame queue, preprocessing, '
               'and batch size > 1 (module) **\n'.format(options.default_model))
 
-        for batch_size in options.alternative_batch_sizes:
+        # Skip alternative batch sizes when no GPU is available
+        if gpu_available:
 
-            print('Running with batch size {}'.format(batch_size))
+            for batch_size in options.alternative_batch_sizes:
 
-            video_options_queue_batch = deepcopy(video_options)
-            video_options_queue_batch.output_json_file = \
-                insert_before_extension(video_options.output_json_file,
-                                        'queue_batch_{}'.format(str(batch_size).zfill(2)))
-            video_options_queue_batch.use_image_queue = True
-            video_options_queue_batch.use_threads_for_queue = True
-            video_options_queue_batch.preprocess_on_image_queue = True
-            video_options_queue_batch.batch_size = batch_size
+                print('Running with batch size {}'.format(batch_size))
 
-            _ = process_videos(video_options_queue_batch)
+                video_options_queue_batch = deepcopy(video_options)
+                video_options_queue_batch.output_json_file = \
+                    insert_before_extension(video_options.output_json_file,
+                                            'queue_batch_{}'.format(str(batch_size).zfill(2)))
+                video_options_queue_batch.use_image_queue = True
+                video_options_queue_batch.use_threads_for_queue = True
+                video_options_queue_batch.preprocess_on_image_queue = True
+                video_options_queue_batch.batch_size = batch_size
 
-            compare_results(video_options_queue_batch.output_json_file,expected_results_file,options)
+                _ = process_videos(video_options_queue_batch)
 
-        # ...for each batch size
+                compare_results(video_options_queue_batch.output_json_file,expected_results_file,options)
+
+            # ...for each batch size
+
+        # ...if a GPU is available
 
 
         ## Video test (folder, resume from a checkpoint)
@@ -1481,15 +1515,15 @@ def run_cli_tests(options):
         cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
         cmd_results = execute_and_print(cmd)
 
-        if options.cpu_execution_is_error:
-            gpu_available_via_cli = False
-            for s in cmd_results['output']:
-                if 'GPU available: True' in s:
-                    gpu_available_via_cli = True
-                    break
-            if not gpu_available_via_cli:
-                raise Exception('GPU execution is required, but not available')
-
+        # Determine whether a GPU is available based on CLI output, we care whether
+        # subprocesses can see the GPU, not whether the test process can see the GPU
+        gpu_available = False
+        for s in cmd_results['output']:
+            if 'GPU available: True' in s:
+                gpu_available = True
+                break
+        if options.cpu_execution_is_error and (not gpu_available):
+            raise Exception('GPU execution is required, but not available')
 
         ## Make sure we can also pass an absolute path to a model file, instead of, e.g. "MDV5A"
 
@@ -1527,18 +1561,26 @@ def run_cli_tests(options):
 
         ## Run again with a batch size > 1
 
+        # Skip alternative batch size tests if no GPU is available
+
         print('\n** Running {} on a folder (with a batch size > 1) (CLI) **\n'.format(options.default_model))
 
-        for batch_size in options.alternative_batch_sizes:
+        if gpu_available:
 
-            batch_string = ' --batch_size {}'.format(batch_size)
-            cmd = base_cmd + ' --no_use_image_queue' + batch_string
-            inference_output_file_batch = insert_before_extension(inference_output_file,
-                                                                  'batch_{}'.format(str(batch_size).zfill(2)))
-            cmd = cmd.replace(inference_output_file,inference_output_file_batch)
-            cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
-            cmd_results = execute_and_print(cmd)
-            compare_results(inference_output_file,inference_output_file_batch,options)
+            for batch_size in options.alternative_batch_sizes:
+
+                batch_string = ' --batch_size {}'.format(batch_size)
+                cmd = base_cmd + ' --no_use_image_queue' + batch_string
+                inference_output_file_batch = insert_before_extension(inference_output_file,
+                                                                    'batch_{}'.format(str(batch_size).zfill(2)))
+                cmd = cmd.replace(inference_output_file,inference_output_file_batch)
+                cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
+                cmd_results = execute_and_print(cmd)
+                compare_results(inference_output_file,inference_output_file_batch,options)
+
+            # ...for each batch size
+
+        # ...if a GPU is available
 
 
         ## Run again with the image queue and worker-side preprocessing enabled
@@ -1581,7 +1623,8 @@ def run_cli_tests(options):
 
         ## Run again with the worker-side preprocessing and an alternative batch size
 
-        if options.test_depth >= 10:
+        # Skip alternative batch size tests if no GPU is available
+        if gpu_available and (options.test_depth >= 10):
 
             print(
                 '\n** Running {} on a folder (with worker-side preprocessing and batched inference) (CLI) **\n'.\
@@ -2101,8 +2144,10 @@ def run_tests(options):
                 print('\n*** Running quick test for {}***\n'.format(quick_test_model))
                 model_options = deepcopy(options)
                 model_options.default_model = quick_test_model
-                model_options.test_depth = 1
+                model_options.test_depth = 2
                 model_options.skip_video_tests = True
+                model_options.skip_download_tests = True
+                model_options.skip_import_tests = True
                 run_python_tests(model_options)
 
             # ...for each quick-test model
@@ -2137,9 +2182,9 @@ def test_suite_entry_point():
     options.skip_download_tests = True
     options.skip_import_tests = False
 
-    # Limiting to test depth 2 skips extensive combinations of image size and augmentation, but
+    # Limiting to test depth 3 skips extensive combinations of image size and augmentation, but
     # keeps non-inference tests (RDE, postprocessing, etc.)
-    options.test_depth = 2
+    options.test_depth = 3
 
     # Tolerance control
     options.max_coord_error = 0.01
