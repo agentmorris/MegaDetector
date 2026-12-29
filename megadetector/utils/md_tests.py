@@ -34,6 +34,7 @@ import inspect
 import pytest
 
 from copy import copy
+from copy import deepcopy
 
 
 #%% Allow disabling MPS during tests
@@ -1265,8 +1266,6 @@ def run_python_tests(options):
             print('\n** Running {} on a folder of videos with alternative batch sizes (module) **\n'.format(
                 options.default_model))
 
-            from copy import deepcopy
-
             for batch_size in options.alternative_batch_sizes:
 
                 print('Running with batch size {}'.format(batch_size))
@@ -1584,8 +1583,9 @@ def run_cli_tests(options):
 
         if options.test_depth >= 10:
 
-            print('\n** Running {} on a folder (with worker-side preprocessing and batched inference) (CLI) **\n'.format(
-                        options.default_model))
+            print(
+                '\n** Running {} on a folder (with worker-side preprocessing and batched inference) (CLI) **\n'.\
+                    format(options.default_model))
 
             for batch_size in options.alternative_batch_sizes:
 
@@ -1858,8 +1858,11 @@ def run_cli_tests(options):
         cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
         cmd_results = execute_and_print(cmd)
 
-        with open(inference_output_file_alt,'r') as f:
-            results_from_file = json.load(f)
+        # Make sure it wrote a legit file
+        from megadetector.postprocessing.validate_batch_results import \
+            validate_batch_results, ValidateBatchResultsOptions
+        validation_options = ValidateBatchResultsOptions()
+        validate_batch_results(inference_output_file_alt,options=validation_options)
 
 
         ## Compare the two files
@@ -2090,14 +2093,12 @@ def run_tests(options):
         # Run the default model
         run_python_tests(options)
 
-        from copy import deepcopy
-
         # Optionally loop over a list of additional models
         if (options.quick_test_models is not None) and (len(options.quick_test_models) > 0):
 
             for quick_test_model in options.quick_test_models:
 
-                print('\n*** Running quick test for ***\n'.format(quick_test_model))
+                print('\n*** Running quick test for {}***\n'.format(quick_test_model))
                 model_options = deepcopy(options)
                 model_options.default_model = quick_test_model
                 model_options.test_depth = 1
