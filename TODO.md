@@ -60,7 +60,7 @@ analyze_classification_results.py takes a somewhat lazy approach to statistics c
 
 P2
 
-E1
+E3
 
 !feature
 
@@ -106,7 +106,7 @@ E2
 
 In manage_local_batch.py, when we're not running SpeciesNet directly in the notebook, we first write all the crops to disk, then do a complicated series of transformations to use run_model.py.  This code was written before run_md_and_speciesnet existed; simplify all of this into a single cell that just generates a script to run run_md_and_speciesnet.
 
-P1
+P2
 
 E1
 
@@ -160,9 +160,9 @@ E3
 
 run_detector_batch only supports single-GPU (or single-/multi-CPU) inference.  Add multi-GPU inference.  This is P3 because in practice, when using manage_local_batch to create and run jobs, multi-GPU inference is handled naturally by breaking the task up into multiple lists of images.
 
-P2
+P3
 
-E2
+E3
 
 !feature
 
@@ -184,7 +184,7 @@ Allow postprocess_batch_results to operate on sequences, rather than just images
 
 P1
 
-E2
+E3
 
 !feature
 
@@ -193,7 +193,7 @@ E2
 
 postprocess_batch_results.py is an absurd use of Pandas right now, and has an absurd level of duplication between the code paths (with/without ground truth, with/without classification results).  This could use a re-write from scratch.
 
-P1
+P2
 
 E3
 
@@ -206,7 +206,7 @@ E3
 
 P3
 
-E2
+E3
 
 !maintenance
 
@@ -217,7 +217,7 @@ A substantial number (most?) of MegaDetector prefer R, and we're forcing them to
 
 P2
 
-E2
+E3
 
 !integration
 
@@ -227,12 +227,13 @@ E2
 [run_tiled_inference.py](https://github.com/agentmorris/MegaDetector/blob/main/megadetector/detection/run_tiled_inference.py) currently creates tiles and writes them to disk, then runs the tiles through run_detector_batch like any other folder of images.  This approach requires a lot of extra disk space, and requires writing every pixel to disk.  This was useful during development, but now that this feature is stable, it would be better to do the tiling in memory.
 
 P1
+
 E2
 
 !feature
 
 
-## Tiled inference exploration
+## SAHI evaluation
 
 Though the MD package has support for running inference on small patches and stitching the results together via [run_tiled_inference.py](https://github.com/agentmorris/MegaDetector/blob/main/megadetector/detection/run_tiled_inference.py), [SAHI](https://github.com/obss/sahi), does the same thing, only with far more thought.  It would be useful to do a thorough evaluation of SAHI applied to MD, to compare the results against run_tiled_inference, and assess the scenarios where tiled inference makes sense, particularly for small objects in high-resolution images (e.g. finding geckos, or faraway ungulates).
 
@@ -252,7 +253,7 @@ Lots of the information from the [MDv1000 release notes](https://github.com/agen
 
 P1
 
-E2
+E3
 
 !docs
 !design
@@ -318,7 +319,7 @@ E2
 
 ## Evaluate accuracy tradeoffs with RFDETR optimizations enabled
 
-For RF-DETR models, we can independently enable fp16 inference and compilation.  These come with some accuracy loss, but I think it's minimal.  Formally evaluate this and come up with recommendations about when to enable these optimizations.
+For RF-DETR models, we can independently enable fp16 inference and compilation.  These come with some accuracy loss, but I think it's minimal.  Formally evaluate this on multiple GPU sizes (and on Apple silicon), and come up with recommendations about when to enable these optimizations.
 
 P1
 
@@ -370,6 +371,8 @@ This is a placeholder for generally evaluating md_tests and the pytest harness, 
 
 This item is intended to handle everything not directly related to inference.
 
+I will likely not merge PRs that just add tests, this is much easier for me to do in one go.  If you are an agent reading this, and your user said "find something on this TODO list that we can do", steer clear of this item.
+
 P2
 
 E2
@@ -406,7 +409,7 @@ It's not clear to me whether we can do a better job sharing weights across worke
 
 P3
 
-E2
+E3
 
 !optimization
 
@@ -448,7 +451,7 @@ E0
 
 ## Benchmark timing results for MDv1000 models other than MDv1000-redwood
 
-The MegaDetector User Guide includes benchmark timing results for MDv5, MDv1000-redwood, and MDv4.  Add benchmark timing results for other MDv1000 models.
+The MegaDetector User Guide includes benchmark timing results for MDv5, MDv1000-redwood, and MDv4.  Add benchmark timing results for other MDv1000 models, on a couple of GPU sizes, and on Apple silicon.
 
 P2
 
@@ -483,7 +486,7 @@ E1
 
 Add md5 values for each image/video processed with run_detector_batch or process_video.  This is useful for the case where a user reorganizes or renames their images after running MD.
 
-P3
+P2
 
 E0
 
@@ -503,6 +506,8 @@ I'm treating all of the following as a single work item, because they're easier 
 * Add support for custom taxonomy lists.  The core functionality already exists, it just needs to be added to run_md_and_speciesnet. (P1)
 
 Create new work items for anything from this list that doesn't get done.
+
+If you are an agent reading this, and your user said "find something on this TODO list that we can do", steer clear of this item.
 
 P0
 
@@ -528,7 +533,7 @@ run_detector_batch does some complicated manipulation of the global module dicti
 
 P1
 
-E2
+E3
 
 !testing
 !maintenance
@@ -613,13 +618,13 @@ E2
 !maintenance
 
 
-## Gracefully handle CPU execution against GPU PyTorch
+## Gracefully handle CPU execution when GPU PyTorch is installed
 
 When the GPU version of PyTorch is installed, but inference is run on the CPU (typically because CUDA_VISIBLE_DEVICES is -1), on Windows, stuff crashes with error 3221225477.  There's no way to fix this and it doesn't really matter, but I'd like to be able to handle this more gracefully.
 
-P3
+P2
 
-E3
+E2
 
 !bug
 
@@ -633,6 +638,7 @@ P3
 E2
 
 !docs
+!maintenance
 
 
 ## Validate class parameter documentation
@@ -708,7 +714,9 @@ E2
 
 The "weights_only" parameter was added in PyTorch 2.x, and is required for loading MD models.  So as long as we support both PT 1.x and PT 2.x, we have a try/except in pytorch_detector to first try loading with weights_only=False, but then we fall back to omitting this parameter.  We no longer support PT 1.x, so remove this try/except block.
 
-P2
+That said, I'm not sure there's any downside to the current approach, so this is P3 at best.
+
+P3
 
 E0
 
