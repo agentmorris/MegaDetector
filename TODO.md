@@ -189,17 +189,6 @@ E2
 !feature
 
 
-## Add postprocessing parameters to output files
-
-In [repeat detection elimination](https://github.com/agentmorris/MegaDetector/tree/main/megadetector/postprocessing/repeat_detection_elimination) and [sequence-based classification smoothing](https://github.com/agentmorris/MegaDetector/blob/main/megadetector/postprocessing/classification_postprocessing.py), write the smoothing parameters into the output file.
-
-P3
-
-E0
-
-!feature
-
-
 ## Postprocessing refactor
 
 postprocess_batch_results.py is an absurd use of Pandas right now, and has an absurd level of duplication between the code paths (with/without ground truth, with/without classification results).  This could use a re-write from scratch.

@@ -1,3 +1,5 @@
+#%% Header
+
 """
 
 ct_utils.py
@@ -166,6 +168,53 @@ def pretty_print_object(obj, b_print=True):
     if b_print:
         print(s)
     return s
+
+
+def _json_default(v):
+    """
+    Handler for values that json.dumps can't represent, used by object_to_dict().  Converts
+    numpy values to the equivalent Python values, functions to their full names (e.g.
+    "megadetector.utils.ct_utils.is_list_sorted"), and anything else to a string.
+    """
+
+    if isinstance(v, (np.generic, np.ndarray)):
+        return v.tolist()
+    if inspect.isroutine(v):
+        return '{}.{}'.format(v.__module__, v.__qualname__)
+    return str(v)
+
+
+def object_to_dict(obj, exclude_fields=None):
+    """
+    Converts an object to a dict that can be written to .json.  Typically used to save
+    options objects (e.g. ClassificationSmoothingOptions).
+
+    Limitations:
+
+    * Only includes attributes that were set on the object itself (typically in __init__), not
+      class-level attributes or properties.
+    * Does not recurse into custom objects; if a field contains another custom object, that
+      field is converted to a string.
+    * Only supports objects that work with vars(), i.e. instances of typical classes, but not
+      ints, lists, dicts, or instances of classes that use __slots__.
+
+    Args:
+        obj (object): the object to convert
+        exclude_fields (list, optional): names of fields to leave out
+
+    Returns:
+        dict: the non-excluded fields of [obj], with values converted to types .json can
+        represent (functions and non-basic types are stored as strings)
+    """
+
+    if exclude_fields is None:
+        exclude_fields = []
+
+    d = {k: v for k, v in vars(obj).items()
+         if not (k.startswith('_') or k in exclude_fields)}
+
+    # Convert to .json and back, so the values we return are all .json-friendly
+    return json.loads(json.dumps(d, default=_json_default))
 
 
 def is_list_sorted(L, reverse=False): # noqa
