@@ -48,17 +48,28 @@ class TFDetector:
                 run_detector.get_detector_category_info())
         """
 
+        category_info = get_detector_category_info(model_path, detector_options=detector_options)
+
         #: Maps string category IDs to category names, in the format used for the
         #: 'detection_categories' field in MD output files.  TF MegaDetector models produce
         #: 1-indexed class IDs that correspond directly to the default MD categories.
-        category_info = get_detector_category_info(model_path, detector_options=detector_options)
         self.detection_categories = category_info['detection_categories']
 
         detection_graph = TFDetector.__load_model(model_path)
+
+        #: TensorFlow session used for inference
         self.tf_session = tf.Session(graph=detection_graph)
+
+        #: Input tensor for images
         self.image_tensor = detection_graph.get_tensor_by_name('image_tensor:0')
+
+        #: Output tensor for bounding boxes
         self.box_tensor = detection_graph.get_tensor_by_name('detection_boxes:0')
+
+        #: Output tensor for confidence values
         self.score_tensor = detection_graph.get_tensor_by_name('detection_scores:0')
+
+        #: Output tensor for class IDs
         self.class_tensor = detection_graph.get_tensor_by_name('detection_classes:0')
 
 

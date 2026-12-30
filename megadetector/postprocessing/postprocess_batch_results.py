@@ -236,11 +236,12 @@ class PostProcessingOptions:
         #: N images?
         self.max_figures_per_html_file = 1000
 
-        #: Footer text for the index page
         # self.footer_text = \
         #    '<br/><p style="font-size:80%;">Preview page created with the ' + \
         #    <a href="{}">MegaDetector Python package</a>.</p>'.\
         #    format('https://megadetector.readthedocs.io')
+
+        #: Footer text for the index page
         self.footer_text = ''
 
         #: Character encoding to use when writing the index HTML html

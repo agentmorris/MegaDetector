@@ -184,6 +184,7 @@ class IndexedJsonDb:
 
         if isinstance(json_filename, str):
             with open(json_filename) as f:
+                #: The database, as a CCT-formatted dict
                 self.db = json.load(f)
         else:
             self.db = json_filename
@@ -216,21 +217,23 @@ class IndexedJsonDb:
 
         ### Build useful mappings to facilitate working with the DB
 
-        # Category ID <--> name
+        #: Maps category IDs to category names
         self.cat_id_to_name = {
             cat['id']: cat['name'] for cat in self.db['categories']}
+
+        #: Maps category names to category IDs
         self.cat_name_to_id = {
             cat['name']: cat['id'] for cat in self.db['categories']}
 
-        # Image filename --> ID
+        #: Maps image filenames to image IDs
         self.filename_to_id = {
             im['file_name']: im['id'] for im in self.db['images']}
 
-        # Image ID --> image object
+        #: Maps image IDs to image dicts
         self.image_id_to_image = {im['id']: im for im in self.db['images']}
 
-        # Image ID --> annotations
-        # Each image can potentially multiple annotations, hence using lists
+        #: Maps image IDs to lists of annotation dicts, since each image can have multiple
+        #: annotations
         self.image_id_to_annotations = defaultdict(list)
         for ann in self.db['annotations']:
             self.image_id_to_annotations[ann['image_id']].append(ann)

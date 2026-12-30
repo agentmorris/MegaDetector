@@ -167,7 +167,7 @@ class ClassificationAnalysisOptions:
         #: Should we over-write images that already exist?
         self.overwrite = True
 
-        # Should we show the "overall metrics" table?
+        #: Should we show the "overall metrics" table?
         self.show_overall_metrics = True
 
         #: Should we include rows/columns in the confusion matrix that are entirely
@@ -248,10 +248,19 @@ class AnalysisResults:
         #: at least the keys "precision", "recall", "f1", "n_ground_truth", "n_predicted"
         self.per_category_results = None
 
+        #: Unweighted mean of the per-category F1 scores
         self.macro_f1 = None
+
+        #: F1 score computed from [micro_precision] and [micro_recall]
         self.micro_f1 = None
+
+        #: Precision over all categories combined
         self.micro_precision = None
+
+        #: Recall over all categories combined
         self.micro_recall = None
+
+        #: Fraction of confusion matrix entries that are on the diagonal
         self.accuracy = None
 
         #: The confusion matrix as a 2D numpy array

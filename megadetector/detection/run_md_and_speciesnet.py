@@ -224,10 +224,19 @@ class CropMetadata:
             original_height (int): height of the original image
         """
 
+        #: Path to the original image file
         self.image_file = image_file
+
+        #: Index of this detection in the image
         self.detection_index = detection_index
+
+        #: Normalized bounding box [x_min, y_min, width, height]
         self.bbox = bbox
+
+        #: Width of the original image
         self.original_width = original_width
+
+        #: Height of the original image
         self.original_height = original_height
 
 

@@ -775,11 +775,12 @@ class PTDetector:
         if verbose or (not preprocess_only):
             print('Loading PT detector with compatibility mode {}'.format(compatibility_mode))
 
+        #: Metadata read from the model file (a dict), or None if the file has no metadata
         self.model_metadata = read_metadata_from_megadetector_model_file(model_path)
 
-        #: Image size passed to the letterbox() function; 1280 means "1280 on the long side,
-        #: preserving aspect ratio".
         if self.model_metadata is not None and 'image_size' in self.model_metadata:
+            #: Image size passed to the letterbox() function; 1280 means "1280 on the long side,
+            #: preserving aspect ratio".
             self.default_image_size = self.model_metadata['image_size']
             print('Loaded image size {} from model metadata'.format(self.default_image_size))
         else:
@@ -882,6 +883,7 @@ class PTDetector:
         print('PTDetector using device {}'.format(str(self.device).lower()))
 
         try:
+            #: The loaded model; not defined for preprocess-only instances
             self.model = PTDetector._load_model(model_path,
                                                 device=self.device,
                                                 compatibility_mode=self.compatibility_mode)
