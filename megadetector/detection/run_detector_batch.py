@@ -390,7 +390,8 @@ def _producer_func(q,
                    augment=None,
                    include_image_size=False,
                    include_image_timestamp=False,
-                   include_exif_tags=None):
+                   include_exif_tags=None,
+                   include_md5=False):
     """
     Producer function; only used when using the (optional) image queue.
 
@@ -415,6 +416,7 @@ def _producer_func(q,
         include_image_size (bool, optional): read image dimensions for the output
         include_image_timestamp (bool, optional): read image timestamps for the output
         include_exif_tags (str, optional): comma-separated list of EXIF tags to read for the output
+        include_md5 (bool, optional): compute the MD5 hash of each image file for the output
     """
 
     if verbose:
@@ -435,9 +437,11 @@ def _producer_func(q,
             image = vis_utils.load_image(im_file)
 
             image_metadata = _read_image_metadata(image,
+                                                  im_file,
                                                   include_image_size=include_image_size,
                                                   include_image_timestamp=include_image_timestamp,
-                                                  include_exif_tags=include_exif_tags)
+                                                  include_exif_tags=include_exif_tags,
+                                                  include_md5=include_md5)
 
             if preprocessor is not None:
 
@@ -473,6 +477,7 @@ def _consumer_func(q,
                    include_image_size=False,
                    include_image_timestamp=False,
                    include_exif_tags=None,
+                   include_md5=False,
                    augment=False,
                    detector_options=None,
                    preprocess_on_image_queue=default_preprocess_on_image_queue,
@@ -501,6 +506,7 @@ def _consumer_func(q,
         include_image_size (bool, optional): include image dimensions in output
         include_image_timestamp (bool, optional): include image timestamps in output
         include_exif_tags (str, optional): comma-separated list of EXIF tags to include in output
+        include_md5 (bool, optional): include the MD5 hash of each image file in the output
         augment (bool, optional): enable image augmentation
         detector_options (dict, optional): key/value pairs that are interpreted differently
             by different detectors
@@ -621,6 +627,7 @@ def _consumer_func(q,
                                                        include_image_size=include_image_size,
                                                        include_image_timestamp=include_image_timestamp,
                                                        include_exif_tags=include_exif_tags,
+                                                       include_md5=include_md5,
                                                        augment=augment)
                         results.extend(batch_results)
 
@@ -707,6 +714,7 @@ def _consumer_func(q,
                                                    include_image_size=include_image_size,
                                                    include_image_timestamp=include_image_timestamp,
                                                    include_exif_tags=include_exif_tags,
+                                                   include_md5=include_md5,
                                                    augment=augment)
                     results.extend(batch_results)
 
@@ -727,6 +735,7 @@ def _consumer_func(q,
                                         include_image_size=include_image_size,
                                         include_image_timestamp=include_image_timestamp,
                                         include_exif_tags=include_exif_tags,
+                                        include_md5=include_md5,
                                         augment=augment,
                                         image_metadata=image_metadata)
                 results.append(result)
@@ -856,6 +865,7 @@ def _run_detector_with_image_queue(image_files,
                                    include_image_size=False,
                                    include_image_timestamp=False,
                                    include_exif_tags=None,
+                                   include_md5=False,
                                    augment=False,
                                    detector_options=None,
                                    loader_workers=default_loaders,
@@ -881,6 +891,7 @@ def _run_detector_with_image_queue(image_files,
         include_image_size (bool, optional): should we include image size in the output for each image?
         include_image_timestamp (bool, optional): should we include image timestamps in the output for each image?
         include_exif_tags (str, optional): comma-separated list of EXIF tags to include in output
+        include_md5 (bool, optional): include the MD5 hash of each image file in the output
         augment (bool, optional): enable image augmentation
         detector_options (dict, optional): key/value pairs that are interpreted differently
             by different detectors
@@ -935,7 +946,8 @@ def _run_detector_with_image_queue(image_files,
                          augment,
                          include_image_size,
                          include_image_timestamp,
-                         include_exif_tags)
+                         include_exif_tags,
+                         include_md5)
         # _run_loader_worker() reports exceptions in the worker to the consumer
         worker_args = (_producer_func,q,'Loader worker {}'.format(i_chunk),producer_args)
         if use_threads_for_queue:
@@ -958,6 +970,7 @@ def _run_detector_with_image_queue(image_files,
                                  include_image_size,
                                  include_image_timestamp,
                                  include_exif_tags,
+                                 include_md5,
                                  augment,
                                  detector_options,
                                  preprocess_on_image_queue,
@@ -1047,6 +1060,7 @@ def _process_batch(image_items_batch,
                    include_image_size=False,
                    include_image_timestamp=False,
                    include_exif_tags=None,
+                   include_md5=False,
                    augment=False):
     """
     Process a batch of images using generate_detections_one_batch().  Does not necessarily return
@@ -1063,6 +1077,7 @@ def _process_batch(image_items_batch,
         include_image_size (bool, optional): include image dimensions in results
         include_image_timestamp (bool, optional): include image timestamps in results
         include_exif_tags (str, optional): comma-separated list of EXIF tags to include in output
+        include_md5 (bool, optional): include the MD5 hash of each image file in the output
         augment (bool, optional): whether to use image augmentation
 
     Returns:
@@ -1098,9 +1113,11 @@ def _process_batch(image_items_batch,
                     batch_results.append(failed_result)
                     continue
                 image_metadata = _read_image_metadata(image,
+                                                      im_file,
                                                       include_image_size=include_image_size,
                                                       include_image_timestamp=include_image_timestamp,
-                                                      include_exif_tags=include_exif_tags)
+                                                      include_exif_tags=include_exif_tags,
+                                                      include_md5=include_md5)
             else:
                 assert len(item) == 4
                 im_file, image, producer_id, image_metadata = item
@@ -1184,9 +1201,11 @@ def _process_batch(image_items_batch,
 #%% Image processing functions
 
 def _read_image_metadata(image,
+                         im_file,
                          include_image_size=False,
                          include_image_timestamp=False,
-                         include_exif_tags=None):
+                         include_exif_tags=None,
+                         include_md5=False):
     """
     Reads the metadata fields requested from a loaded image.  When the image queue is enabled,
     this runs on the loader workers, so the original image doesn't have to be passed to the
@@ -1198,13 +1217,16 @@ def _read_image_metadata(image,
 
     Args:
         image (Image): the PIL image returned by vis_utils.load_image()
+        im_file (str): the file (or URL) that [image] was loaded from
         include_image_size (bool, optional): read the image dimensions
         include_image_timestamp (bool, optional): read the EXIF timestamp
         include_exif_tags (str, optional): comma-separated list of EXIF tags to read
+        include_md5 (bool, optional): compute the MD5 hash of [im_file]; this is None if
+            [im_file] isn't a local file
 
     Returns:
         dict or str: dict with the requested fields ('width', 'height', 'datetime',
-        'exif_metadata'), or the traceback of the exception raised while reading them
+        'exif_metadata', 'md5'), or the traceback of the exception raised while reading them
     """
 
     image_metadata = {}
@@ -1222,6 +1244,9 @@ def _read_image_metadata(image,
             exif_options = copy.copy(exif_options_base)
             exif_options.tags_to_include = include_exif_tags
             image_metadata['exif_metadata'] = read_exif.read_pil_exif(image,exif_options)
+
+        if include_md5:
+            image_metadata['md5'] = path_utils.compute_file_hash(im_file,algorithm='md5')
 
     except Exception:
 
@@ -1261,6 +1286,7 @@ def _process_images(im_files,
                    include_image_size=False,
                    include_image_timestamp=False,
                    include_exif_tags=None,
+                   include_md5=False,
                    augment=False,
                    detector_options=None):
     """
@@ -1281,6 +1307,7 @@ def _process_images(im_files,
         include_image_size (bool, optional): should we include image size in the output for each image?
         include_image_timestamp (bool, optional): should we include image timestamps in the output for each image?
         include_exif_tags (str, optional): comma-separated list of EXIF tags to include in output
+        include_md5 (bool, optional): include the MD5 hash of each image file in the output
         augment (bool, optional): enable image augmentation
         detector_options (dict, optional): key/value pairs that are interpreted differently
             by different detectors
@@ -1311,6 +1338,7 @@ def _process_images(im_files,
                                 include_image_size=include_image_size,
                                 include_image_timestamp=include_image_timestamp,
                                 include_exif_tags=include_exif_tags,
+                                include_md5=include_md5,
                                 augment=augment)
 
         if checkpoint_queue is not None:
@@ -1333,6 +1361,7 @@ def _process_image(im_file,
                    include_image_size=False,
                    include_image_timestamp=False,
                    include_exif_tags=False,
+                   include_md5=False,
                    augment=False,
                    image_metadata=None):
     """
@@ -1352,6 +1381,7 @@ def _process_image(im_file,
         include_image_size (bool, optional): should we include image size in the output for each image?
         include_image_timestamp (bool, optional): should we include image timestamps in the output for each image?
         include_exif_tags (str, optional): comma-separated list of EXIF tags to include in output
+        include_md5 (bool, optional): include the MD5 hash of each image file in the output
         augment (bool, optional): enable image augmentation
         image_metadata (dict, optional): the metadata fields requested for the output file, as
             returned by _read_image_metadata(), if they were read when [image] was loaded; if
@@ -1379,9 +1409,11 @@ def _process_image(im_file,
 
     if image_metadata is None:
         image_metadata = _read_image_metadata(image,
+                                              im_file,
                                               include_image_size=include_image_size,
                                               include_image_timestamp=include_image_timestamp,
-                                              include_exif_tags=include_exif_tags)
+                                              include_exif_tags=include_exif_tags,
+                                              include_md5=include_md5)
 
     try:
 
@@ -1432,7 +1464,8 @@ def load_and_run_detector_batch(model_file,
                                 preprocess_on_image_queue=default_preprocess_on_image_queue,
                                 batch_size=1,
                                 verbose_output=False,
-                                use_threads_for_queue=True):
+                                use_threads_for_queue=True,
+                                include_md5=False):
     """
     Load a model file and run it on a list of images.
 
@@ -1481,6 +1514,7 @@ def load_and_run_detector_batch(model_file,
         verbose_output (bool, optional): enable additional debug output
         use_threads_for_queue (bool, optional): use threads (rather than processes) for the data
             loading workers
+        include_md5 (bool, optional): should we include the MD5 hash of each image file in the output?
 
     Returns:
         results: list of dicts; each dict represents detections on one image
@@ -1662,6 +1696,7 @@ def load_and_run_detector_batch(model_file,
                           include_image_size=include_image_size,
                           include_image_timestamp=include_image_timestamp,
                           include_exif_tags=include_exif_tags,
+                          include_md5=include_md5,
                           augment=augment,
                           detector_options=detector_options,
                           loader_workers=loader_workers,
@@ -1721,6 +1756,7 @@ def load_and_run_detector_batch(model_file,
                                                include_image_size=include_image_size,
                                                include_image_timestamp=include_image_timestamp,
                                                include_exif_tags=include_exif_tags,
+                                               include_md5=include_md5,
                                                augment=augment)
 
                 results.extend(batch_results)
@@ -1752,6 +1788,7 @@ def load_and_run_detector_batch(model_file,
                                        include_image_size=include_image_size,
                                        include_image_timestamp=include_image_timestamp,
                                        include_exif_tags=include_exif_tags,
+                                       include_md5=include_md5,
                                        augment=augment)
                 results.append(result)
 
@@ -1812,6 +1849,7 @@ def load_and_run_detector_batch(model_file,
                                  include_image_size=include_image_size,
                                  include_image_timestamp=include_image_timestamp,
                                  include_exif_tags=include_exif_tags,
+                                 include_md5=include_md5,
                                  augment=augment,
                                  detector_options=detector_options),
                                  image_chunks)
@@ -1831,6 +1869,7 @@ def load_and_run_detector_batch(model_file,
                                                include_image_size=include_image_size,
                                                include_image_timestamp=include_image_timestamp,
                                                include_exif_tags=include_exif_tags,
+                                               include_md5=include_md5,
                                                augment=augment,
                                                detector_options=detector_options),
                                                image_chunks)
@@ -2343,6 +2382,12 @@ def main(): # noqa
         help='Command-separated list of EXIF tags to include in output, or "all" to include all tags'
     )
     parser.add_argument(
+        '--include_md5',
+        action='store_true',
+        help='Include the MD5 hash of each image file in the output file, e.g. to match results ' + \
+            'to images that are renamed or moved later'
+    )
+    parser.add_argument(
         '--overwrite_handling',
         type=str,
         default='overwrite',
@@ -2628,7 +2673,8 @@ def main(): # noqa
                                           preprocess_on_image_queue=(not args.no_preprocess_on_image_queue),
                                           batch_size=args.batch_size,
                                           verbose_output=args.verbose,
-                                          use_threads_for_queue=args.use_threads_for_queue)
+                                          use_threads_for_queue=args.use_threads_for_queue,
+                                          include_md5=args.include_md5)
 
     elapsed = time.time() - start_time
     images_per_second = len(results) / elapsed
@@ -3024,13 +3070,14 @@ def test_loader_worker_failures():
 
 def test_image_metadata_with_image_queue():
     """
-    Tests that image size, timestamp, and EXIF fields are the same with and without the image
+    Tests that image size, timestamp, EXIF, and MD5 fields are the same with and without the image
     queue, with and without preprocessing on the queue, and with and without batching.  When
     preprocessing on the queue, the consumer only receives what preprocess_image() returns,
     so this also tests that the loaders pass these fields along.  Uses a fake detector, so this
     doesn't require a model or a GPU.
     """
 
+    import hashlib
     from PIL import Image
 
     global load_detector, is_gpu_available
@@ -3124,6 +3171,7 @@ def test_image_metadata_with_image_queue():
                                                   include_image_size=True,
                                                   include_image_timestamp=True,
                                                   include_exif_tags='all',
+                                                  include_md5=True,
                                                   quiet=True)
             results = sort_list_of_dicts_by_key(results,'file')
 
@@ -3156,6 +3204,24 @@ def test_image_metadata_with_image_queue():
         r = file_to_result[not_an_image_file]
         assert r['failure'] == run_detector.FAILURE_IMAGE_OPEN
         assert 'width' not in r
+        assert 'md5' not in r
+
+        for image_file in [exif_file, rotated_file, no_exif_file]:
+            with open(image_file,'rb') as f:
+                assert file_to_result[image_file]['md5'] == hashlib.md5(f.read()).hexdigest()
+
+        ## MD5 hashes are optional, and are also available from the multi-core (CPU) workers
+
+        r = _process_images([exif_file],_FakeDetector(),0.1,quiet=True)[0]
+        assert 'md5' not in r
+
+        r = _process_images([exif_file],_FakeDetector(),0.1,quiet=True,include_md5=True)[0]
+        assert r['md5'] == file_to_result[exif_file]['md5']
+
+        # Images that weren't loaded from a local file have no hash, but that's not a failure
+        assert _read_image_metadata(Image.new('RGB',(8,8)),
+                                    'https://example.com/image.jpg',
+                                    include_md5=True) == {'md5': None}
 
     finally:
 

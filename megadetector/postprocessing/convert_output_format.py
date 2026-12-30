@@ -90,7 +90,7 @@ def convert_json_to_csv(input_path,
 
     # There are several .json fields for which we add .csv columns; other random bespoke fields
     # will be ignored.
-    optional_fields = ['width','height','datetime','exif_metadata']
+    optional_fields = ['width','height','datetime','exif_metadata','md5']
     optional_fields_present = set()
 
     # Iterate once over the data to check for optional fields

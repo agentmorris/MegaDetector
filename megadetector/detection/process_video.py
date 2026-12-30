@@ -25,6 +25,7 @@ from megadetector.detection import run_detector_batch
 from megadetector.utils.ct_utils import args_to_object
 from megadetector.utils.ct_utils import dict_to_kvp_list, parse_kvp_list, parse_bool_string
 from megadetector.utils.ct_utils import split_list_into_n_chunks
+from megadetector.utils.path_utils import compute_file_hash
 from megadetector.detection.video_utils import _filename_to_frame_number
 from megadetector.detection.video_utils import find_videos
 from megadetector.detection.video_utils import run_callback_on_frames
@@ -100,6 +101,10 @@ class ProcessVideoOptions:
         #: from full-precision inference.  Only supported for YOLOv5-based models on CUDA devices,
         #: ignored otherwise.  Equivalent to setting detector_options['fp16'] to True.
         self.fp16 = False
+
+        #: Include the MD5 hash of each video file in the output file, e.g. to match results to
+        #: videos that are renamed or moved later
+        self.include_md5 = False
 
         #: Force downloading the model file if a named model (e.g. "MDV5A") is supplied,
         #: even if the local file already exists (typically to overwrite a corrupted
@@ -925,6 +930,11 @@ def process_videos(options):
 
         im = _video_results_to_md_format(video_fn_relative,frame_rate,results_this_video)
         im['file'] = _absolute_video_path(video_folder,video_fn_relative)
+
+        # As with images, failed videos don't get a hash
+        if options.include_md5 and ('failure' not in im):
+            im['md5'] = compute_file_hash(im['file'],algorithm='md5')
+
         video_results_md_format.append(im)
 
         n_videos_processed += 1
@@ -1047,6 +1057,8 @@ def options_to_command(options):
         cmd += ' --detector_options {}'.format(dict_to_kvp_list(options.detector_options))
     if options.fp16:
         cmd += ' --fp16'
+    if options.include_md5:
+        cmd += ' --include_md5'
     if not options.use_image_queue:
         cmd += ' --no_use_image_queue'
     if options.use_threads_for_queue:
@@ -1204,6 +1216,12 @@ def main(): # noqa
         help='Use half-precision (fp16) inference; faster on most GPUs, but results differ ' + \
              'slightly from full-precision inference.  Only supported for YOLOv5-based models on ' + \
              'CUDA devices, ignored otherwise.')
+
+    parser.add_argument(
+        '--include_md5',
+        action='store_true',
+        help='Include the MD5 hash of each video file in the output file, e.g. to match results ' + \
+             'to videos that are renamed or moved later')
 
     parser.add_argument(
         '--no_use_image_queue',
