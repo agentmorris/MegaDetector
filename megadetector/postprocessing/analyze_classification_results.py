@@ -260,7 +260,7 @@ class AnalysisResults:
         #: Recall over all categories combined
         self.micro_recall = None
 
-        #: Fraction of confusion matrix entries that are on the diagonal
+        #: Micro-averaged accuracy (i.e., fraction correct)
         self.accuracy = None
 
         #: The confusion matrix as a 2D numpy array

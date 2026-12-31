@@ -232,8 +232,8 @@ class IndexedJsonDb:
         #: Maps image IDs to image dicts
         self.image_id_to_image = {im['id']: im for im in self.db['images']}
 
-        #: Maps image IDs to lists of annotation dicts, since each image can have multiple
-        #: annotations
+        #: Maps image IDs to lists of annotation dicts (we use lists because
+        #: each image can have multiple annotations)
         self.image_id_to_annotations = defaultdict(list)
         for ann in self.db['annotations']:
             self.image_id_to_annotations[ann['image_id']].append(ann)
