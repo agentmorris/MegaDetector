@@ -1818,6 +1818,9 @@ def load_and_run_detector_batch(model_file,
 
                 checkpoint_queue.put(None)
 
+                # Wait for the checkpoint handler to finish adding results to the "results" array
+                checkpoint_thread.join()
+
             else:
 
                 # Multprocessing is enabled, but checkpointing is not
