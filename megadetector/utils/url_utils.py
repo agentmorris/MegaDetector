@@ -44,6 +44,7 @@ class DownloadProgressBar:
 
     def __init__(self):
 
+        #: The progress bar; created on the first call, None if progressbar2 isn't installed
         self.pbar = None
 
 

@@ -31,9 +31,9 @@ MegaDetector issue list
 
 # Header
 
-This page tracks work items related to [MegaDetector](https://github.com/agentmorris/MegaDetector).  If you're interested in trying your hand at any of these, consider <a href="mailto:agentmorris+megadetector@gmail.com">emailing me</a> first, so I can confirm that we're on the same page, and that the issue is worth addressing.
+This page tracks work items related to [MegaDetector](https://github.com/agentmorris/MegaDetector).  This is just a task list; once a task is in progress, it will be tracked via GitHub Issues.  GitHub Issues is also still the right place for users to raise issues or ask questions.  GitHub Issues is just not, IMHO, a very practical "TODO list".
 
-This is just a task list; once a task is in progress, it will be tracked via GitHub Issues.  GitHub Issues is also still the right place for users to raise issues or ask questions.  GitHub Issues is just not, IMHO, a very practical "TODO list".
+If you're interested in trying your hand at any of these, consider <a href="mailto:agentmorris+megadetector@gmail.com">emailing me</a> first, so I can confirm that we're on the same page, and that the issue is worth addressing.  AI has picked off pretty much everything on this list that is (a) even a little bit important and (b) doable without some context about how MegaDetector gets used in real workflows.  So at this point, I would much rather talk to humans about what kind of contributions would be most useful than review isolated (AI-generated) PRs.  tl;dr: email me if you want to contribute!  FWIW what I'll say is almost definitely not "please work on item xyz", rather it will be "download some real camera trap images and use real tools, and see where the workflows that use MegaDetector could use improvement".
 
 Priorities range from 0 (urgent) to 4 (likely will never get done).  Effort ranges from 0 (less than an hour while watching football) to 4 (mega-big).
 
@@ -639,17 +639,6 @@ E2
 
 !docs
 !maintenance
-
-
-## Validate class parameter documentation
-
-I document class parameters (for publishing with Sphinx) by adding #: tags in the constructor.  It's not entirely straightforward to make sure I've done this for every parameter I want to document, in particular I bet there are some cases where I've forgotten to change this from "#" to "#:".  Find and fix those, and add a custom linting function for this (it's OK if that requires a manually-launched linting script).
-
-P3
-
-E1
-
-!docs
 
 
 ## Avoid extra EXIF step in manage_local_batch
