@@ -1272,7 +1272,6 @@ def run_python_tests(options):
 
         from megadetector.detection.process_video import ProcessVideoOptions, process_videos
         from megadetector.utils.path_utils import insert_before_extension
-        from megadetector.detection.run_detector import DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
 
         video_options = ProcessVideoOptions()
         video_options.model_file = options.default_model
@@ -1281,7 +1280,6 @@ def run_python_tests(options):
         video_options.use_image_queue = False
         video_options.recursive = True
         video_options.verbose = True
-        video_options.json_confidence_threshold = DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
         # This needs to match the reference file
         video_options.frame_sample = 10
         video_options.detector_options = copy(options.detector_options)

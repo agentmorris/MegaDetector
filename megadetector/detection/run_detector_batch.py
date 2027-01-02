@@ -1057,7 +1057,8 @@ def _process_batch(image_items_batch,
         image_items_batch (list): list of image file paths (strings) or list of lists
             [filename, image, producer_id, image_metadata]
         detector: loaded detector object
-        confidence_threshold (float): confidence threshold for detections
+        confidence_threshold (float): confidence threshold for detections, None to use the
+            detector's default
         quiet (bool, optional): suppress per-image output
         image_size (int, optional): image size override
         include_image_size (bool, optional): include image dimensions in results
@@ -1068,6 +1069,9 @@ def _process_batch(image_items_batch,
     Returns:
         list of dict: list of results for each image in the batch
     """
+
+    if confidence_threshold is None:
+        confidence_threshold = detector.default_output_confidence_threshold
 
     # This will be the set of items we send for inference; it may be
     # smaller than the input list (image_items_batch) if some images
@@ -1342,7 +1346,8 @@ def _process_image(im_file,
         im_file (str): path to image file
         detector (detector object): loaded model, this can no longer be a string by the time
             you get this far down the pipeline
-        confidence_threshold (float): only detections above this threshold are returned
+        confidence_threshold (float): only detections above this threshold are returned, None
+            to use the detector's default
         image (Image or dict, optional): previously-loaded image, if available, used when a worker
             thread is handling image loading (and possibly preprocessing)
         quiet (bool, optional): suppress per-image printouts
@@ -1361,6 +1366,9 @@ def _process_image(im_file,
         dict: dict representing detections on one image,
         see the 'images' key in https://lila.science/megadetector-output-format
     """
+
+    if confidence_threshold is None:
+        confidence_threshold = detector.default_output_confidence_threshold
 
     if not quiet:
         print('Processing image {}'.format(im_file))
@@ -1414,7 +1422,7 @@ def _process_image(im_file,
 def load_and_run_detector_batch(model_file,
                                 image_file_names,
                                 checkpoint_path=None,
-                                confidence_threshold=run_detector.DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD,
+                                confidence_threshold=None,
                                 checkpoint_frequency=-1,
                                 results=None,
                                 n_cores=1,
@@ -1444,7 +1452,8 @@ def load_and_run_detector_batch(model_file,
         checkpoint_path (str, optional): path to use for checkpoints (if None, checkpointing
             is disabled)
         confidence_threshold (float, optional): only detections above this threshold are returned.
-            None is equivalent to the default; specify 0 if you want no thresholding.
+            None (default) uses the default for this type of detector; specify 0 if you want no
+            thresholding.
         checkpoint_frequency (int, optional): int, write results to JSON checkpoint file every N
             images, -1 disabled checkpointing
         results (list, optional): list of dicts, existing results loaded from checkpoint; generally
@@ -1501,9 +1510,6 @@ def load_and_run_detector_batch(model_file,
         # with a copy, rather than modifying the caller's dict.
         detector_options = deepcopy(detector_options)
     assert isinstance(detector_options,dict)
-
-    if confidence_threshold is None:
-        confidence_threshold = run_detector.DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
 
     # Disable checkpointing if checkpoint_path is None
     if checkpoint_frequency is None or checkpoint_path is None:
@@ -2282,9 +2288,10 @@ def main(): # noqa
     parser.add_argument(
         '--threshold',
         type=float,
-        default=run_detector.DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD,
+        default=None,
         help="Confidence threshold between 0 and 1.0, don't include boxes below this " + \
-            "confidence in the output file. Default is {}".format(
+            "confidence in the output file. Default is {} for RF-DETR models, {} for other models".format(
+                run_detector.DEFAULT_RFDETR_OUTPUT_CONFIDENCE_THRESHOLD,
                 run_detector.DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD))
     parser.add_argument(
         '--checkpoint_frequency',
@@ -2431,7 +2438,8 @@ def main(): # noqa
 
     assert os.path.exists(args.detector_file), \
         'detector file {} does not exist'.format(args.detector_file)
-    assert 0.0 <= args.threshold <= 1.0, 'Confidence threshold needs to be between 0 and 1'
+    assert (args.threshold is None) or (0.0 <= args.threshold <= 1.0), \
+        'Confidence threshold needs to be between 0 and 1'
     assert args.output_file.endswith('.json'), 'output_file specified needs to end with .json'
     if args.checkpoint_frequency != -1:
         assert args.checkpoint_frequency > 0, 'Checkpoint_frequency needs to be > 0 or == -1'
@@ -2678,6 +2686,8 @@ class _FakeDetector:
     Stand-in for a detector object, used to test internal logic (e.g. related to checkpointing
     and multiprocessing without loading a model.  Returns an empty detection list for every image.
     """
+
+    default_output_confidence_threshold = run_detector.DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
 
     def generate_detections_one_image(self, image, image_id, **kwargs):
         """

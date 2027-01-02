@@ -26,7 +26,6 @@ import humanfriendly
 from megadetector.detection import run_detector_batch
 from megadetector.detection.video_utils import find_videos, run_callback_on_frames, is_video_file
 from megadetector.detection.run_detector_batch import load_and_run_detector_batch
-from megadetector.detection.run_detector import DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
 from megadetector.detection.run_detector import CONF_DIGITS
 from megadetector.detection.run_detector_batch import write_results_to_file
 from megadetector.utils.ct_utils import round_float
@@ -65,7 +64,8 @@ try:
 except Exception:
     DEFAULT_CLASSIFIER_MODEL = 'kaggle:google/speciesnet/pyTorch/v4.0.3a'
 DEFAULT_DETECTION_CONFIDENCE_THRESHOLD_FOR_CLASSIFICATION = 0.1
-DEFAULT_DETECTION_CONFIDENCE_THRESHOLD_FOR_OUTPUT = DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
+# None means "use the default for this type of detector"
+DEFAULT_DETECTION_CONFIDENCE_THRESHOLD_FOR_OUTPUT = None
 DEFAULT_DETECTOR_BATCH_SIZE = 1
 DEFAULT_CLASSIFIER_BATCH_SIZE = 8
 DEFAULT_LOADER_WORKERS = 4
@@ -139,7 +139,8 @@ class RunMDSpeciesNetOptions:
         self.detection_confidence_threshold_for_classification = \
             DEFAULT_DETECTION_CONFIDENCE_THRESHOLD_FOR_CLASSIFICATION
 
-        #: Include detections above this threshold in the output
+        #: Include detections above this threshold in the output; None (default) uses the default
+        #: for this type of detector
         self.detection_confidence_threshold_for_output = \
             DEFAULT_DETECTION_CONFIDENCE_THRESHOLD_FOR_OUTPUT
 
@@ -957,7 +958,7 @@ def _run_detection_step(source_folder: str,
                         detector_output_file: str,
                         detector_model: str = DEFAULT_DETECTOR_MODEL,
                         detector_batch_size: int = DEFAULT_DETECTOR_BATCH_SIZE,
-                        detection_confidence_threshold: float = DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD,
+                        detection_confidence_threshold: float = None,
                         detector_worker_threads: int = DEFAULT_LOADER_WORKERS,
                         worker_type: str = DEFAULT_WORKER_TYPE,
                         skip_images: bool = False,
@@ -974,7 +975,7 @@ def _run_detection_step(source_folder: str,
         detector_model (str, optional): detector model identifier
         detector_batch_size (int, optional): batch size for detection
         detection_confidence_threshold (float, optional): confidence threshold for detections
-            (to include in the output file)
+            (to include in the output file), None to use the default for this type of detector
         detector_worker_threads (int, optional): number of workers to use for preprocessing
         worker_type (str, optional): type of worker parallelization ("thread" or "process")
         skip_images (bool, optional): ignore images, only process videos
@@ -1709,7 +1710,8 @@ def main():
     parser.add_argument('--detection_confidence_threshold_for_output',
                         type=float,
                         default=DEFAULT_DETECTION_CONFIDENCE_THRESHOLD_FOR_OUTPUT,
-                        help='Include detections above this threshold in the output')
+                        help='Include detections above this threshold in the output ' + \
+                             '(default depends on the detector model)')
     parser.add_argument('--intermediate_file_folder',
                         default=None,
                         help='Folder for intermediate files (default: system temp)')

@@ -37,6 +37,7 @@ import torch
 import numpy as np
 
 from megadetector.detection.run_detector import CONF_DIGITS, COORD_DIGITS, FAILURE_INFER
+from megadetector.detection.run_detector import DEFAULT_RFDETR_OUTPUT_CONFIDENCE_THRESHOLD
 from megadetector.detection.run_detector import get_detector_category_info
 from megadetector.utils.ct_utils import round_float, round_float_array
 from megadetector.utils.ct_utils import parse_bool_string
@@ -340,6 +341,9 @@ class RFDETRDetector:
     Class that runs an RF-DETR-based detector.  Also used as a preprocessor for images
     that will later be run through an instance of RFDETRDetector.
     """
+
+    #: Default confidence threshold for including detections in output files
+    default_output_confidence_threshold = DEFAULT_RFDETR_OUTPUT_CONFIDENCE_THRESHOLD
 
     def __init__(self, model_path, detector_options=None, verbose=False):
         """

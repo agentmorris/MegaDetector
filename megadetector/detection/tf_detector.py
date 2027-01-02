@@ -11,7 +11,8 @@ Module containing the class TFDetector, for loading and running a TensorFlow det
 import numpy as np
 
 from megadetector.detection.run_detector import \
-    CONF_DIGITS, COORD_DIGITS, FAILURE_INFER, get_detector_category_info
+    CONF_DIGITS, COORD_DIGITS, DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD, FAILURE_INFER, \
+    get_detector_category_info
 from megadetector.utils.ct_utils import truncate_float
 
 import tensorflow.compat.v1 as tf
@@ -34,6 +35,9 @@ class TFDetector:
     #:
     #: :meta private:
     BATCH_SIZE = 1
+
+    #: Default confidence threshold for including detections in output files
+    default_output_confidence_threshold = DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
 
 
     def __init__(self, model_path, detector_options=None):

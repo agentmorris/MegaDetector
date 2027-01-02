@@ -15,9 +15,10 @@ and get super-satisfying, graphical results.
 
 If you would like to *not* use the GPU, set the environment variable CUDA_VISIBLE_DEVICES to "-1".
 
-This script will only consider detections with > 0.005 confidence at all times.
-The threshold you provide is only for rendering the results. If you need to
-see lower-confidence detections, you can change DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD.
+This script will only consider detections with > 0.005 confidence (> 0.025 for RF-DETR
+models) at all times.  The threshold you provide is only for rendering the results. If you
+need to see lower-confidence detections, you can change DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
+(or DEFAULT_RFDETR_OUTPUT_CONFIDENCE_THRESHOLD).
 
 """
 
@@ -240,7 +241,15 @@ known_models = {
 }
 
 DEFAULT_RENDERING_CONFIDENCE_THRESHOLD = known_models['v5a.0.0']['typical_detection_threshold']
+
+# Detections below this threshold are not included in output files, unless the caller specifies
+# a threshold.  Each detector class exposes the value that applies to it as
+# [default_output_confidence_threshold].
 DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD = 0.005
+
+# RF-DETR models produce far more very-low-confidence detections than YOLO models.  This value
+# is provisional.
+DEFAULT_RFDETR_OUTPUT_CONFIDENCE_THRESHOLD = 0.025
 
 DEFAULT_BOX_THICKNESS = 4
 DEFAULT_BOX_EXPANSION = 0
@@ -1290,7 +1299,7 @@ def load_and_run_detector(model_file,
             result = detector.generate_detections_one_image(
                 image,
                 im_file,
-                detection_threshold=DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD,
+                detection_threshold=detector.default_output_confidence_threshold,
                 image_size=image_size,
                 augment=augment)
             detection_results.append(result)
