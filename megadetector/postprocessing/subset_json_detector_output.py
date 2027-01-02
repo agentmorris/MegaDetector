@@ -731,7 +731,7 @@ def subset_json_detector_output(input_filename, output_filename, options, data=N
         data = copy.deepcopy(data)
         print('...done')
 
-    if options.query is not None:
+    if (options.query is not None) or (options.replacement is not None):
 
         data = subset_json_detector_output_by_query(data, options)
 
