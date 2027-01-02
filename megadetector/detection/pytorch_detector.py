@@ -23,7 +23,8 @@ import torch
 import numpy as np
 
 from megadetector.detection.run_detector import \
-    CONF_DIGITS, COORD_DIGITS, FAILURE_INFER, FAILURE_IMAGE_OPEN, \
+    CONF_DIGITS, COORD_DIGITS, DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD, \
+    FAILURE_INFER, FAILURE_IMAGE_OPEN, \
     get_detector_version_from_model_file, \
     get_detector_category_info, \
     known_models
@@ -725,6 +726,9 @@ class PTDetector:
     Class that runs a YOLO-based MegaDetector model.  Also used as a preprocessor
     for images that will later be run through an instance of PTDetector.
     """
+
+    #: Default confidence threshold for including detections in output files
+    default_output_confidence_threshold = DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD
 
     def __init__(self, model_path, detector_options=None, verbose=False):
         """

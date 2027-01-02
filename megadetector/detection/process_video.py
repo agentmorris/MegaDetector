@@ -68,8 +68,9 @@ class ProcessVideoOptions:
         #: Enable additional debug console output
         self.verbose = False
 
-        #: Detections below this threshold will not be included in the output file.
-        self.json_confidence_threshold = 0.005
+        #: Detections below this threshold will not be included in the output file.  None
+        #: (default) uses the default for this type of detector.
+        self.json_confidence_threshold = None
 
         #: Sample every Nth frame; set to None (default) or 1 to sample every frame.  Typically
         #: we sample down to around 3 fps, so for typical 30 fps videos, frame_sample=10 is a
@@ -964,10 +965,14 @@ def process_videos(options):
                                  force_model_download=False,
                                  detector_options=detector_options)
 
+        confidence_threshold = options.json_confidence_threshold
+        if confidence_threshold is None:
+            confidence_threshold = detector.default_output_confidence_threshold
+
         def frame_batch_callback(images_np,image_ids):
             return detector.generate_detections_one_batch(images_np,
                                                           image_ids,
-                                                          detection_threshold=options.json_confidence_threshold,
+                                                          detection_threshold=confidence_threshold,
                                                           augment=options.augment,
                                                           image_size=options.image_size,
                                                           verbose=options.verbose)
@@ -1154,8 +1159,9 @@ def main(): # noqa
     parser.add_argument('--json_confidence_threshold', type=float,
                         default=default_options.json_confidence_threshold,
                         help="don't include boxes in the .json file with confidence "\
-                            'below this threshold (default {})'.format(
-                                default_options.json_confidence_threshold))
+                            'below this threshold (default {} for RF-DETR models, {} for other models)'.format(
+                                run_detector.DEFAULT_RFDETR_OUTPUT_CONFIDENCE_THRESHOLD,
+                                run_detector.DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD))
 
     parser.add_argument('--frame_sample', type=int,
                         default=None, help='process every Nth frame (defaults to every frame), mutually exclusive '\

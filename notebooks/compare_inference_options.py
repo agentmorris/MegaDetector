@@ -81,7 +81,6 @@ print('Found {} images'.format(len(images)))
 
 #%% Define jobs
 
-from megadetector.detection import run_detector
 from megadetector.detection.run_detector_batch import \
     load_and_run_detector_batch, write_results_to_file
 from megadetector.detection.run_tiled_inference import run_tiled_inference
@@ -210,7 +209,7 @@ def run_job(job_info):
         r = load_and_run_detector_batch(model_file=model_file,
                                         image_file_names=images,
                                         checkpoint_path=None,
-                                        confidence_threshold=run_detector.DEFAULT_OUTPUT_CONFIDENCE_THRESHOLD,
+                                        confidence_threshold=None,
                                         checkpoint_frequency=-1,
                                         results=None,
                                         n_cores=1,
